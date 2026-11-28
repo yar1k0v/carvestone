@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use carvestone_core::{Section, section_text, sections};
+use carvestone_core::{ItemType, Section, section_text, sections};
 use carvestone_store::Entry;
 use serde::Serialize;
 
@@ -14,6 +14,7 @@ use crate::arch_graph::is_arch;
 use crate::code::{CodeQuery, OutlineEntry, open, outline};
 use crate::code_entries::{EntryState, entries, entry_state};
 use crate::design::span_target;
+use crate::ladder;
 use crate::links::{LinkContext, links_of};
 use crate::precedents::{Lookup, Precedent, STOP_WORDS, is_task, precedents, title_words};
 use crate::ready::{path_of, plan_lines, plan_spans};
@@ -33,6 +34,10 @@ const PRECEDENTS_SHOWN: usize = 3;
 const PRECEDENTS_SHOWN_ITEM: usize = 5;
 /// Finished tasks asked for per component before the word filter picks the ones shown.
 const FINISHED_CANDIDATES: usize = 50;
+/// Characters of the one purpose line a business or product rung keeps in the critical ladder.
+const FAR_LINE_CHARS: usize = 70;
+/// Characters of each purpose line a feature, spec or work rung keeps in the critical ladder.
+const NEAR_LINE_CHARS: usize = 110;
 /// The task sections the brief prints whole, as anchor and title.
 const TASK_SECTIONS: [(&str, &str); 3] = [
     ("description", "Description"),
@@ -60,6 +65,8 @@ pub fn brief(repo: &Repo, task: &str) -> Result<Brief, EngineError> {
 
     let mut parts = vec![Part::critical("task", task_lines(&label, entry))];
     parts.extend(targets_part(repo, item));
+    let rungs = ladder::up_from(repo, &snapshot, entry);
+    parts.extend(ladder_parts(&rungs));
     let linked = linked_items(repo, &snapshot, entry);
     if !linked.is_empty() {
         let mut part = Part::critical("links", link_lines(&snapshot, &linked));
@@ -67,6 +74,13 @@ pub fn brief(repo: &Repo, task: &str) -> Result<Brief, EngineError> {
         parts.push(part);
     }
     for link in &linked {
+        // A rung of the ladder is already printed with its purpose.
+        let on_ladder = link
+            .target
+            .is_some_and(|target| rungs.iter().any(|rung| rung.id == snapshot.label(target)));
+        if on_ladder {
+            continue;
+        }
         if let Some(part) = section_part(&snapshot, link) {
             parts.push(part);
         }
@@ -429,20 +443,92 @@ fn text_lines(text: &str) -> Vec<String> {
     text.trim_end().lines().map(str::to_string).collect()
 }
 
-/// The text of the section a link names, or the `decision` section when it names none.
-/// Architecture items give none: their code comes through the entry points.
+/// The ladder as parts. Feature, spec and work rungs stay in the critical part, each line cut to
+/// `NEAR_LINE_CHARS`; the business and product rungs, which sit far from the task, keep one header
+/// line and one short line of purpose there, and the rest of their purpose goes to an optional part.
+fn ladder_parts(rungs: &[ladder::Rung]) -> Vec<Part> {
+    let far = |rung: &ladder::Rung| rung.kind <= ladder::RungKind::Product;
+    let short: Vec<ladder::Rung> = rungs
+        .iter()
+        .map(|rung| {
+            let mut rung = rung.clone();
+            if far(&rung) {
+                let first = rung.lines.iter().find(|line| !line.trim_start().starts_with('#'));
+                rung.lines = first.map(|line| short_line(line, FAR_LINE_CHARS)).into_iter().collect();
+            } else {
+                rung.lines = without_headings(&rung.lines)
+                    .iter()
+                    .map(|line| short_line(line, NEAR_LINE_CHARS))
+                    .collect();
+            }
+            rung
+        })
+        .collect();
+    let mut parts = Vec::new();
+    if !short.is_empty() {
+        let mut part = Part::critical("ladder", ladder::lines(&short));
+        part.heading = Some("Ladder:".to_string());
+        parts.push(part);
+    }
+    // The rest of the far rungs' purpose, without headings (a cut must never leave one alone) and
+    // without the line the critical part already shows whole.
+    let mut rest = Vec::new();
+    for rung in rungs.iter().filter(|rung| far(rung)) {
+        let mut text = without_headings(&rung.lines);
+        if text.first().is_some_and(|line| line.chars().count() <= FAR_LINE_CHARS) {
+            text.remove(0);
+        }
+        if !text.is_empty() {
+            let (first, others) = text.split_first().expect("not empty");
+            rest.push(format!("{} {}: {first}", rung.kind.as_str(), rung.id));
+            rest.extend(others.iter().map(|line| format!("  {line}")));
+        }
+    }
+    if !rest.is_empty() {
+        parts.push(Part::optional("ladder purpose", Some("Ladder purpose:"), rest));
+    }
+    parts
+}
+
+/// The lines that are not markdown headings.
+fn without_headings(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .cloned()
+        .collect()
+}
+
+/// A purpose line cut to about `limit` characters at a word end.
+fn short_line(line: &str, limit: usize) -> String {
+    if line.chars().count() <= limit {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(limit).collect();
+    let end = cut.rfind(' ').unwrap_or(cut.len());
+    format!("{}...", cut[..end].trim_end_matches([',', ';', ':', '.']))
+}
+
+/// The text of the section a link names. A link without an anchor gives the `decision` section of a
+/// decision and the purpose of any other item (see [`ladder::purpose`]), under the bare label.
 fn section_part(snapshot: &Snapshot, link: &Linked) -> Option<Part> {
     let target = link.target?;
     let item = target.item.as_ref()?;
-    if is_arch(item.item_type()) {
-        return None;
-    }
     let section: Section = match &link.anchor {
         Some(anchor) => snapshot.find_section(target, anchor).ok()?,
-        None => snapshot.find_section(target, "decision").ok()?,
+        None if item.item_type() == Some(ItemType::Decision) => snapshot.find_section(target, "decision").ok()?,
+        None => {
+            let label = snapshot.label(target);
+            let lines = without_headings(&ladder::purpose(item, &label));
+            return (!lines.is_empty()).then(|| Part::optional(&label, Some(&format!("{label}:")), lines));
+        }
     };
     let name = format!("{}#{}", snapshot.label(target), section.anchor);
-    let lines = text_lines(section_text(&item.body, item.body_line, &section)).split_off(1);
+    let lines: Vec<String> = text_lines(section_text(&item.body, item.body_line, &section))
+        .split_off(1)
+        .into_iter()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
     Some(Part::optional(&name, Some(&format!("{name}:")), lines))
 }
 

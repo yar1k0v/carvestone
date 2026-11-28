@@ -3,7 +3,7 @@ type: doc
 title: Agent surface
 status: draft
 created: 2026-11-11
-generated: { by: claude-code, at: '2026-11-28T14:33:31+00:00' }
+generated: { by: claude-code, at: '2026-11-28T15:33:00+00:00' }
 description: How an agent reads from and writes to Stone, through the CLI, search, guides and a read-only MCP server.
 components: [arch/carvestone/stone/cli, arch/carvestone/stone/mcp, arch/carvestone/stone/engine]
 links: [ADR-7, ADR-21]
@@ -21,7 +21,7 @@ Status: live (read surface changes planned, ADR-21)
 - `stone search <words>` finds sections of docs, tasks, plans, decisions, architecture items and code symbols. It ranks by BM25 and boosts items linked to `--from` or `--component` ([[ADR-7]]). `--type`, `--status` and `--milestone` narrow it.
 - A hit costs about 40 tokens. `stone get <id>#<anchor>` expands one section.
 - Stone decides the size of an answer. Critical parts print whole, optional parts shrink, and a cut answer ends with one line that names what it left out and how large it is ([[CS-232]]). `--budget N` (tokens, chars / 4) overrides the size on `search`, `get`, `list`, `map`, `brief`, `why`, `history`, `timeline`, `precedents`, `instructions`, `arch hld`, `arch lld`, `arch gaps` and the `code` queries.
-- `stone brief <id>` answers in one call: the item, its links and backlinks, entry points, outlines of its code and the finished tasks like it. It takes a task, doc, decision, plan or architecture id. The default is about 2,000 tokens, and the item and its links are never cut.
+- `stone brief <id>` answers in one call: the item, its links and backlinks, entry points, outlines of its code and the finished tasks like it. It takes a task, doc, decision, plan or architecture id. The default is about 2,000 tokens, and the item and its links are never cut. A task brief starts with its ladder, top first (business, product, feature, plan, milestone), each with its purpose in a few lines, and a doc or architecture item linked without an anchor shows its purpose.
 - An empty code answer says what Stone indexes for the language, what it never indexes, and the `git grep` command to run next ([[CS-230]]).
 - `stone task check <id>` lists what a task lacks before work can start. `stone task move <id> in-progress` and `stone edit <id> --set status=in-progress` refuse an unready task unless `--force` is given ([[CS-233]]).
 - `stone instructions [topic]` prints a guide: overview, plan, do, finish, debug or design. The guides name the map, the brief, search, get and the writes.

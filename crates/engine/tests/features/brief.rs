@@ -2,6 +2,7 @@
 
 use carvestone_engine::EngineError;
 use carvestone_engine::brief::{DEFAULT_BUDGET, brief};
+use carvestone_engine::ladder;
 use carvestone_engine::tiers::{Part, Tier, fit};
 
 use crate::support::Store;
@@ -52,6 +53,7 @@ fn a_brief_holds_the_task_whole_and_its_links_by_tier() {
             "task",
             "links",
             "ADR-1#decision",
+            "docs/feature",
             "docs/guide#setup",
             "entry points",
             "outline src/a.rs"
@@ -63,6 +65,7 @@ fn a_brief_holds_the_task_whole_and_its_links_by_tier() {
         [
             Tier::Critical,
             Tier::Critical,
+            Tier::Optional,
             Tier::Optional,
             Tier::Optional,
             Tier::Optional,
@@ -92,6 +95,13 @@ fn a_brief_holds_the_task_whole_and_its_links_by_tier() {
     let decision = part(&found.parts, "ADR-1#decision").lines.join("\n");
     assert!(decision.contains("Pick the cheap one."));
     assert!(!decision.contains("Why we looked."));
+    // A link without an anchor shows the purpose of a doc; an architecture item without text has none.
+    assert!(
+        part(&found.parts, "docs/feature")
+            .lines
+            .iter()
+            .any(|line| line == "What the feature does.")
+    );
 
     let cut = fit(&found.parts, Some(60));
     for line in task.lines.iter().chain(&links.lines) {
@@ -112,6 +122,92 @@ fn a_brief_holds_the_task_whole_and_its_links_by_tier() {
             .any(|line| line == "(no ## Plan section)")
     );
     assert!(bare.parts.iter().all(|part| part.name != "links"));
+}
+
+#[test]
+fn a_brief_climbs_from_the_task_to_the_business_doc() {
+    let store = Store::new();
+    store.write(
+        "stone/docs/biz.md",
+        "---\ntype: doc\ntitle: Biz\nlevel: business\n---\n\n## Why\n\nBiz why.\n",
+    );
+    store.write(
+        "stone/docs/prod.md",
+        "---\ntype: doc\ntitle: Prod\nlevel: product\ndescription: Prod description.\n---\n\nProd lead.\n\n## Who it is for\n\nFor [[docs/feat]].\n",
+    );
+    store.write(
+        "stone/docs/other.md",
+        "---\ntype: doc\ntitle: Other\nlevel: product\ndescription: Other description.\n---\n",
+    );
+    store.write(
+        "stone/docs/feat.md",
+        "---\ntype: doc\ntitle: Feat\nlevel: feature\n---\n\n## What it does\n\nFeat does.\n\n## Why\n\nFeat why.\n",
+    );
+    store.write(
+        "stone/plans/p.md",
+        "---\ntype: plan\ntitle: Plan\nfeature: docs/feat\nmilestone: M-1\n---\n\n## Goal\n\nPlan goal.\n\n## Users and scenarios\n\nPlan users.\n\n## Phases\n\nPlan phases.\n",
+    );
+    store.write(
+        "stone/milestones/M-1.md",
+        "---\ntype: milestone\ntitle: Mile\nplan: plans/p\n---\n\n## Goal\n\nM-1 goal.\n",
+    );
+    store.write(
+        "stone/tasks/CS-1.md",
+        "---\ntype: task\ntitle: Ship\nstatus: todo\nplan: plans/p\n---\n\n## Description\n\nDo it.\n",
+    );
+    let repo = store.repo();
+    let found = brief(&repo, "CS-1").unwrap();
+    let rungs = part(&found.parts, "ladder");
+    assert_eq!(rungs.tier, Tier::Critical);
+    assert_eq!(rungs.heading.as_deref(), Some("Ladder:"));
+    // Business and product keep one short line; feature, spec and work keep their text without headings.
+    assert_eq!(
+        rungs.lines,
+        [
+            "business  docs/biz  Biz",
+            "  Biz why.",
+            "product  docs/prod  Prod",
+            "  Prod description.",
+            "feature  docs/feat  Feat",
+            "  Feat why.",
+            "spec  plans/p  Plan",
+            "  Plan goal.",
+            "  Plan users.",
+            "work  M-1  Mile",
+            "  M-1 goal.",
+        ]
+    );
+    // The rest of the product purpose is optional text; the business rung has nothing more to say.
+    let rest = part(&found.parts, "ladder purpose");
+    assert_eq!(rest.tier, Tier::Optional);
+    assert_eq!(rest.lines, ["product docs/prod: Prod lead.", "  For [[docs/feat]]."]);
+    let ids: Vec<String> = ladder::up(&repo, "CS-1")
+        .unwrap()
+        .into_iter()
+        .map(|rung| rung.id)
+        .collect();
+    assert_eq!(ids, ["docs/biz", "docs/prod", "docs/feat", "plans/p", "M-1"]);
+
+    // No feature: no doc rungs and no fill.
+    store.write(
+        "stone/plans/q.md",
+        "---\ntype: plan\ntitle: Quiet\n---\n\n## Goal\n\nQuiet goal.\n",
+    );
+    store.write(
+        "stone/milestones/M-2.md",
+        "---\ntype: milestone\ntitle: Two\n---\n\n## Goal\n\nTwo goal.\n",
+    );
+    store.write(
+        "stone/tasks/CS-2.md",
+        "---\ntype: task\ntitle: Alone\nstatus: todo\nplan: plans/q\nmilestone: M-2\n---\n\n## Description\n\nDo it.\n",
+    );
+    let found = brief(&store.repo(), "CS-2").unwrap();
+    let headers: Vec<&String> = part(&found.parts, "ladder")
+        .lines
+        .iter()
+        .filter(|line| !line.starts_with("  "))
+        .collect();
+    assert_eq!(headers, ["spec  plans/q  Quiet", "work  M-2  Two"]);
 }
 
 #[test]

@@ -44,6 +44,7 @@ pub mod git_cache;
 pub mod guide;
 pub mod history;
 mod index_file;
+pub mod ladder;
 pub mod links;
 pub mod merge;
 pub mod modules;
