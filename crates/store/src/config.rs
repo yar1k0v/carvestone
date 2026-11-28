@@ -14,6 +14,8 @@ const WAITING: [&str; 10] = [
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
+    /// The store format the files were written in (`format:`, absent = 1); see `carvestone_core::STORE_FORMAT`.
+    pub format: u32,
     pub project: String,
     pub task_prefix: String,
     pub statuses: Vec<String>,
@@ -79,6 +81,7 @@ impl Config {
         let doc_roots = list(&map, "doc_roots", &[])?;
         check_doc_roots(&doc_roots)?;
         Ok(Config {
+            format: count(&map, "format", 1)?,
             project,
             task_prefix,
             statuses: list(

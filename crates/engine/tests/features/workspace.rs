@@ -154,7 +154,7 @@ fn init_inside_a_repo_indexes_the_whole_repo() {
     assert!(
         store
             .read("stone/config.yml")
-            .ends_with("task_prefix: CS\ncode_roots:\n  - '.'\n")
+            .ends_with("task_prefix: CS\nformat: 2\ncode_roots:\n  - '.'\n")
     );
     // Git routes stone items to the merge driver, and the driver names this binary.
     assert!(

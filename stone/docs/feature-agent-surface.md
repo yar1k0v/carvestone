@@ -3,7 +3,7 @@ type: doc
 title: Agent surface
 status: draft
 created: 2026-11-11
-generated: { by: claude-code, at: '2026-11-28T13:46:13+00:00' }
+generated: { by: claude-code, at: '2026-11-28T14:33:31+00:00' }
 description: How an agent reads from and writes to Stone, through the CLI, search, guides and a read-only MCP server.
 components: [arch/carvestone/stone/cli, arch/carvestone/stone/mcp, arch/carvestone/stone/engine]
 links: [ADR-7, ADR-21]
@@ -31,6 +31,8 @@ Status: live (read surface changes planned, ADR-21)
 - Writes always go through the CLI. An agent edit is stamped as the agent. Agents other than Claude Code set `STONE_AGENT=<name>`.
 - `stone edit <id> --verify --by <name>` stamps an item as re-read and still true.
 - Library lookups go to Docs MCP (`search_docs`), using the `libraries` of a component.
+- `STONE_ROOT` names the repository root when the current directory cannot, like `--root`, which wins over it. It is an explicit root: Stone never walks up to a parent store from it.
+- `stone/config.yml` carries a store `format` number. A stone older than that number still reads, with one warning line, but refuses every write and `check` with `update stone` instead of reporting false problems.
 
 ## Commands
 

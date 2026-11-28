@@ -1,5 +1,5 @@
-//! Build-then-rename rebuild: `.stone/index.db.new` replaces `index.db` while
-//! `.stone/index.lock` is held, so a reader keeps the file it already has.
+//! Build-then-rename rebuild: `.stone/index-v<n>.db.new` replaces `index-v<n>.db` while
+//! `.stone/index-v<n>.lock` is held, so a reader keeps the file it already has.
 
 use std::collections::HashMap;
 use std::fs;
@@ -60,7 +60,7 @@ pub(crate) fn rebuild(path: &Path, version: i64) -> Result<Index, IndexError> {
     Ok(Index { conn })
 }
 
-/// The exclusive lock on `.stone/index.lock`. SQLite releases it when the
+/// The exclusive lock on `.stone/index-v<n>.lock`, next to the index file. SQLite releases it when the
 /// process exits, so a crash cannot leave a stale lock behind.
 struct Lock {
     _conn: Connection,

@@ -20,7 +20,8 @@ impl Repo {
         let dir = std::env::temp_dir().join(format!("stone-output-cost-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let repo = Repo(dir);
-        assert_eq!(repo.run(&["init", "--prefix", "CS"]).0, 0);
+        let (code, out, err) = repo.run_full(&["init", "--prefix", "CS"]);
+        assert_eq!(code, 0, "init: {out}{err}");
         repo.write(
             "stone/config.yml",
             "project: shop\ntask_prefix: CS\ncode_roots: [src/]\n",
@@ -108,23 +109,31 @@ impl Repo {
 
     /// Exit code and stdout.
     fn run(&self, args: &[&str]) -> (i32, String) {
+        let (code, out, _) = self.run_full(args);
+        (code, out)
+    }
+
+    /// Exit code, stdout and stderr. `STONE_ROOT` is removed so a developer's own variable never points the test at a real store.
+    fn run_full(&self, args: &[&str]) -> (i32, String, String) {
         let out = Command::new(STONE)
             .current_dir(&self.0)
             .args(args)
             .env("STONE_AGENT", "claude-code")
+            .env_remove("STONE_ROOT")
             .stdin(Stdio::null())
             .output()
             .unwrap();
         (
             out.status.code().unwrap_or(-1),
             String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
         )
     }
 
     /// Everything one call prints, in tokens (chars / 4, as `Hit::cost` counts); the number goes to the test output.
     fn cost(&self, label: &str, args: &[&str]) -> usize {
-        let (code, out) = self.run(args);
-        assert_eq!(code, 0, "{label}: {out}");
+        let (code, out, err) = self.run_full(args);
+        assert_eq!(code, 0, "{label}: {out}{err}");
         let tokens = out.chars().count().div_ceil(4);
         println!("output_cost {label}: {tokens} tokens");
         tokens

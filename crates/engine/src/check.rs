@@ -76,6 +76,8 @@ impl Repo {
 
     /// `check` with the day staleness is judged on, so tests do not depend on the clock.
     pub fn check_on(&self, today: Date) -> Result<Vec<Problem>, EngineError> {
+        // An older stone would report false problems on newer items, so it refuses instead.
+        self.store.check_format()?;
         let snapshot = self.snapshot()?;
         let mut out = Vec::new();
         for entry in &snapshot.entries {

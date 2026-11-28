@@ -15,7 +15,7 @@
 //! stone/arch/         <path>.md          id arch/<path>
 //! stone/files/        file store, never scanned
 //! .stone/lock         write lock (gitignored)
-//! .stone/index.db     derived index (gitignored)
+//! .stone/index-v<n>.db  derived index, one file per schema version (gitignored)
 //! ```
 
 pub mod config;

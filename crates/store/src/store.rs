@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use carvestone_core::{Fields, Item, ItemId, LIST_KEYS, SCALAR_KEYS, sections};
+use carvestone_core::{Fields, Item, ItemId, LIST_KEYS, SCALAR_KEYS, STORE_FORMAT, sections};
 
 use crate::config::Config;
 use crate::frontmatter::{Document, FrontmatterError};
@@ -21,6 +21,10 @@ pub enum StoreError {
     Exists(String),
     #[error("{0} is busy; close whatever holds it and retry")]
     Busy(String),
+    #[error(
+        "stone/config.yml says store format {format}; this stone knows format {STORE_FORMAT} or older; update stone"
+    )]
+    TooNew { format: u32 },
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +68,17 @@ impl Store {
         let layout = Layout::discover(&start).ok_or(StoreError::NoStore)?;
         let config = Config::load(&layout.data_dir.join("config.yml"))?;
         Ok(Store { layout, config })
+    }
+
+    /// `TooNew` when `config.yml` names a newer store format than this build knows. Reads still
+    /// work; every write and `check` refuse, so an old binary never misjudges or damages new items.
+    pub fn check_format(&self) -> Result<(), StoreError> {
+        if self.config.format > STORE_FORMAT {
+            return Err(StoreError::TooNew {
+                format: self.config.format,
+            });
+        }
+        Ok(())
     }
 
     pub fn scan(&self) -> Result<Vec<Entry>, StoreError> {

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use carvestone_index::{Index, IndexError};
+use carvestone_index::{Index, IndexError, SCHEMA_VERSION};
 use carvestone_store::{FrontmatterError, Store, StoreError};
 
 use crate::fresh::Freshness;
@@ -94,6 +94,7 @@ impl EngineError {
             | EngineError::NotATask { .. }
             | EngineError::NoOutcome { .. }
             | EngineError::Invalid(_)
+            | EngineError::Store(StoreError::TooNew { .. })
             | EngineError::Frontmatter(_)
             | EngineError::Core(_) => ErrorKind::Invalid,
             EngineError::Store(_) | EngineError::Index(_) | EngineError::Sql(_) | EngineError::Git(_) => {
@@ -109,6 +110,11 @@ fn is_busy(err: &rusqlite::Error) -> bool {
         err.sqlite_error_code(),
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
     )
+}
+
+/// The index file name: the schema version only, so builds that share a schema share the file.
+pub(crate) fn index_file() -> String {
+    format!("index-v{SCHEMA_VERSION}.db")
 }
 
 /// Whether `.stone/` accepts a new file: the open failure is a permissions
@@ -184,12 +190,14 @@ impl Repo {
         self.author.as_deref()
     }
 
-    /// The derived index at `.stone/index.db`, rebuilt when missing or another schema.
+    /// The derived index at `.stone/index-v<schema>.db`, rebuilt when missing or damaged. Each
+    /// schema version has its own file, so builds with different schemas never rebuild each other's.
     pub fn index(&self) -> Result<Index, EngineError> {
-        let path = self.store.layout.index_path();
+        let file = index_file();
+        let path = self.store.layout.index_path(&file);
         Index::open(&path).map_err(|err| match err {
             IndexError::Io { .. } | IndexError::Sqlite(_) if !can_write(&path) => {
-                EngineError::Invalid("cannot write .stone/index.db; check permissions".into())
+                EngineError::Invalid(format!("cannot write .stone/{file}; check permissions"))
             }
             other => other.into(),
         })

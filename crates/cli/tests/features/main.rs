@@ -39,7 +39,8 @@ impl Store {
 
     fn command(&self, program: &str, args: &[&str]) -> Command {
         let mut cmd = Command::new(program);
-        cmd.args(args).current_dir(&self.0);
+        // A developer's own STONE_ROOT must never point the tests at a real store.
+        cmd.args(args).current_dir(&self.0).env_remove("STONE_ROOT");
         cmd
     }
 
@@ -411,10 +412,66 @@ fn an_explicit_root_is_never_replaced_by_a_parent_store() {
     let root_arg = store.0.to_str().unwrap();
     let (code, text) = store.run(&["--root", root_arg, "get", "CS-1"]);
     assert_eq!(code, 0, "{text}");
+
+    // STONE_ROOT names the store like --root: it works from an unrelated folder, never walks up,
+    // and --root wins over it.
+    let elsewhere = Store::new();
+    let with_env = |root: &str, args: &[&str]| {
+        let out = elsewhere.command(STONE, args).env("STONE_ROOT", root).output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.code().unwrap(), text)
+    };
+    let (code, text) = with_env(root_arg, &["get", "CS-1"]);
+    assert_eq!(code, 0, "STONE_ROOT = store: {text}");
+    let (code, text) = with_env(sub_arg, &["get", "CS-1"]);
+    assert_eq!(code, 1, "STONE_ROOT = src: {text}");
+    assert!(text.lines().any(|l| l == refusal), "STONE_ROOT = src: {text}");
+    let (code, text) = with_env(sub_arg, &["--root", root_arg, "get", "CS-1"]);
+    assert_eq!(code, 0, "--root over STONE_ROOT: {text}");
     let out = store
         .command(STONE, &["get", "CS-1"])
         .current_dir(&sub)
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn a_newer_store_format_refuses_writes_and_warns_on_reads() {
+    let store = Store::new();
+    expect(
+        &store,
+        &[
+            (&["init", "--prefix", "CS"], 0, "stone/ is a git repo of its own"),
+            (&["new", "task", "--title", "First"], 0, "CS-1"),
+        ],
+    );
+    let config = store.read("stone/config.yml");
+    assert!(config.contains("\nformat: 2\n"), "init writes the format:\n{config}");
+    store.write("stone/config.yml", &config.replace("format: 2", "format: 99"));
+    let refusal = "stone/config.yml says store format 99; this stone knows format 2 or older; update stone";
+    let before = store.read("stone/tasks/CS-1.md");
+
+    // A read works and says so once, on one line.
+    let (code, text) = store.run(&["get", "CS-1"]);
+    assert_eq!(code, 0, "{text}");
+    let warnings: Vec<&str> = text.lines().filter(|l| l.starts_with("warning:")).collect();
+    assert_eq!(warnings, [format!("warning: {refusal}")], "{text}");
+
+    // A write and `check` are refused with the same text, and nothing changes.
+    for args in [&["new", "task", "--title", "X"][..], &["check"]] {
+        let (code, text) = store.run(args);
+        assert_eq!(code, 1, "stone {}: {text}", args.join(" "));
+        assert!(
+            text.lines().any(|l| l == format!("✗ {refusal}")),
+            "stone {}: no refusal line in:\n{text}",
+            args.join(" ")
+        );
+    }
+    assert!(!store.0.join("stone/tasks/CS-2.md").exists());
+    assert_eq!(store.read("stone/tasks/CS-1.md"), before);
 }

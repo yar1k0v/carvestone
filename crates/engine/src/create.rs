@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use carvestone_core::Actor;
+use carvestone_core::{Actor, STORE_FORMAT};
 use carvestone_store::write::write_atomic;
 use carvestone_store::{Config, StoreError};
 use serde::Serialize;
@@ -294,7 +294,10 @@ pub fn init_with(root: &Path, prefix: Option<&str>, done_needs_plan: bool) -> Re
     } else {
         project_repos(&root)
     };
-    let mut config = format!("project: '{}'\ntask_prefix: {prefix}\n", name.replace('\'', "''"));
+    let mut config = format!(
+        "project: '{}'\ntask_prefix: {prefix}\nformat: {STORE_FORMAT}\n",
+        name.replace('\'', "''")
+    );
     if !code_roots.is_empty() {
         config.push_str("code_roots:\n");
         for dir in &code_roots {

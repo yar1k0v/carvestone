@@ -1,8 +1,9 @@
 //! Carvestone's derived index. Never authoritative: it is rebuilt from files.
 //!
 //! A schema version or table-shape mismatch rebuilds the file instead of
-//! migrating it. The rebuild writes `.stone/index.db.new` and renames it over
-//! `index.db` while holding an exclusive lock on `.stone/index.lock`, so
+//! migrating it. The engine names the file by schema (`.stone/index-v<n>.db`), so builds with
+//! different schemas never touch each other's file. The rebuild writes `index-v<n>.db.new` and
+//! renames it over `index-v<n>.db` while holding an exclusive lock on `index-v<n>.lock`, so
 //! readers keep the old file until they reopen.
 
 use std::path::Path;

@@ -121,6 +121,18 @@ pub const LIST_KEYS: [&str; 9] = [
 /// The levels a doc may name in `level`, top first: business, product, feature and spec, then the design levels hld and lld.
 pub const LEVELS: [&str; 6] = ["business", "product", "feature", "spec", "hld", "lld"];
 
+/// The store format this build reads and writes, kept in `stone/config.yml` as `format:` (absent = 1).
+/// 1 = before CS-295; 2 = doc levels business, product, feature and spec, and the `feature` relation.
+/// Bump it when an older stone would misread items.
+pub const STORE_FORMAT: u32 = 2;
+
+/// The store format an item needs: 2 when it names a `feature` or one of the levels business,
+/// product, feature or spec, else 1.
+pub fn format_of(level: Option<&str>, has_feature: bool) -> u32 {
+    let new_level = matches!(level, Some("business" | "product" | "feature" | "spec"));
+    if has_feature || new_level { 2 } else { 1 }
+}
+
 /// The `kind` values a system may carry: a person, or a system outside the product.
 pub const SYSTEM_KINDS: [&str; 2] = ["person", "external"];
 

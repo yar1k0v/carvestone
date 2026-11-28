@@ -52,7 +52,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     about = "Planning and knowledge store for humans and AI agents"
 )]
 struct Cli {
-    /// Repository root (default: discovered from the current directory).
+    /// Repository root (default: STONE_ROOT, else discovered from the current directory).
     #[arg(long, global = true)]
     root: Option<PathBuf>,
 
@@ -923,14 +923,23 @@ fn open_repo(cli_root: Option<&std::path::Path>, start: &std::path::Path) -> any
     Ok(Repo::open(start)?)
 }
 
+/// `STONE_ROOT` when it is set and not empty. It names the store like `--root` does.
+fn stone_root_env() -> Option<PathBuf> {
+    std::env::var_os("STONE_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+    // `--root` wins over `STONE_ROOT`; either one is an explicit root, so neither walks up to a parent store.
+    let root = cli.root.clone().or_else(stone_root_env);
     if let Command::Instructions { topic, write, budget } = &cli.command {
-        let start = match &cli.root {
+        let start = match &root {
             Some(root) => root.clone(),
             None => std::env::current_dir()?,
         };
         if *write {
-            let done = open_repo(cli.root.as_deref(), &start)?.write_agent_block()?;
+            let done = open_repo(root.as_deref(), &start)?.write_agent_block()?;
             print!("{}", render_agent_block(&done, cli.json)?);
             return Ok(ExitCode::SUCCESS);
         }
@@ -962,7 +971,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         anyhow::bail!("{path}: {} conflicts", merged.conflicts);
     }
-    let start = match &cli.root {
+    let start = match &root {
         Some(root) => root.clone(),
         None => std::env::current_dir()?,
     };
@@ -980,7 +989,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         print!("{}", render_init(&done, &block, &hook, cli.json)?);
         return Ok(ExitCode::SUCCESS);
     }
-    let repo = open_repo(cli.root.as_deref(), &start)?;
+    let repo = open_repo(root.as_deref(), &start)?;
+    // Reads still work on a newer store; writes and `check` fail with the same text.
+    if let Err(err) = repo.store.check_format() {
+        eprintln!("warning: {err}");
+    }
     match cli.command {
         Command::Mcp => {
             // The transport owns stdout; only stderr may carry diagnostics here.

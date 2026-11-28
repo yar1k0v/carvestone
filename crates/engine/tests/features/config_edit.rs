@@ -1,6 +1,13 @@
 //! `config add-code-root` and `config add-scip-index`: the file keeps its comments, its other
 //! lines and its line ending, and a bad value is refused before anything is saved.
 
+use carvestone_core::STORE_FORMAT;
+use carvestone_engine::create::{NewItem, init};
+use carvestone_engine::edit::Edit;
+use carvestone_engine::search::{SearchQuery, search};
+use carvestone_engine::{EngineError, ErrorKind};
+use carvestone_index::SCHEMA_VERSION;
+
 use crate::support::Store;
 
 #[derive(Clone, Copy)]
@@ -246,4 +253,156 @@ fn a_wrong_entry_is_refused_and_the_file_stays() {
             assert_eq!(store.read("stone/config.yml"), *start, "{name}: the file changed");
         }
     }
+}
+
+/// Every file under `stone/`, by path, to compare before and after a refused write.
+fn snapshot(store: &Store) -> Vec<(String, Vec<u8>)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                out.push((path.display().to_string(), std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&store.path("stone"), &mut out);
+    out.sort();
+    out
+}
+
+fn edit_set(key: &str, value: &str) -> Edit {
+    Edit {
+        set: vec![(key.into(), value.into())],
+        ..Edit::default()
+    }
+}
+
+#[test]
+fn store_format() {
+    const TASK: &str = "---\ntype: task\ntitle: First\nstatus: todo\n---\n\n## Description\n\nHello format.\n";
+    let task = |title: &str| NewItem {
+        type_name: "task".into(),
+        title: title.into(),
+        ..NewItem::default()
+    };
+    let doc = |slug: &str| NewItem {
+        type_name: "doc".into(),
+        title: "Guide".into(),
+        slug: Some(slug.into()),
+        ..NewItem::default()
+    };
+    let refusal =
+        format!("stone/config.yml says store format 99; this stone knows format {STORE_FORMAT} or older; update stone");
+
+    // (a) init writes the format.
+    let fresh = Store::new();
+    std::fs::remove_file(fresh.path("stone/config.yml")).unwrap();
+    init(&fresh.path(""), Some("CS")).unwrap();
+    assert!(
+        fresh.read("stone/config.yml").starts_with(&format!(
+            "project: '{}'\ntask_prefix: CS\nformat: {STORE_FORMAT}\n",
+            fresh.path("").file_name().unwrap().to_string_lossy()
+        )),
+        "{}",
+        fresh.read("stone/config.yml")
+    );
+
+    // (b) a store without `format` stays that way until an item needs format 2.
+    let old = Store::new();
+    let base = old.read("stone/config.yml");
+    assert_eq!(base, "project: t\ntask_prefix: CS\n");
+    old.write("stone/tasks/CS-1.md", TASK);
+    old.write(".stone/index.db", "an older build's index");
+    let repo = old.repo();
+    repo.create(&task("Second"), false).unwrap();
+    repo.edit("CS-1", &edit_set("priority", "high"), false).unwrap();
+    assert_eq!(old.read("stone/config.yml"), base, "plain items leave the config alone");
+    repo.create(&doc("guide"), false).unwrap();
+    assert_eq!(
+        old.read("stone/config.yml"),
+        base,
+        "a doc without a level leaves the config alone"
+    );
+    // The same handle keeps its stale in-memory format; the raise re-reads the file under the lock.
+    repo.edit("docs/guide", &edit_set("level", "feature"), false).unwrap();
+    let raised = format!("{base}format: {STORE_FORMAT}\n");
+    assert_eq!(old.read("stone/config.yml"), raised);
+    repo.edit("docs/guide", &edit_set("level", "spec"), false).unwrap();
+    old.repo()
+        .edit("CS-1", &edit_set("feature", "docs/guide"), false)
+        .unwrap();
+    assert_eq!(old.read("stone/config.yml"), raised, "a second item changes nothing");
+    let hits = search(
+        &old.repo(),
+        &SearchQuery {
+            text: "format".into(),
+            ..SearchQuery::default()
+        },
+    )
+    .unwrap();
+    assert!(!hits.hits.is_empty());
+    let file = format!("index-v{SCHEMA_VERSION}.db");
+    assert!(old.exists(&format!(".stone/{file}")), "no .stone/{file}");
+    assert_eq!(
+        old.read(".stone/index.db"),
+        "an older build's index",
+        "the older build's index is untouched"
+    );
+
+    // A format line below 2 is replaced in place, and the file's line ending stays.
+    let low = Store::new();
+    low.write("stone/config.yml", "project: t\r\nformat: 1 # old\r\ntask_prefix: CS");
+    low.repo().create(&doc("guide"), false).unwrap();
+    low.repo()
+        .edit("docs/guide", &edit_set("level", "product"), false)
+        .unwrap();
+    assert_eq!(
+        low.read("stone/config.yml"),
+        format!("project: t\r\nformat: {STORE_FORMAT}\r\ntask_prefix: CS")
+    );
+    let bare = Store::new();
+    bare.write("stone/config.yml", "project: t\r\ntask_prefix: CS");
+    bare.repo().create(&doc("guide"), false).unwrap();
+    bare.repo()
+        .edit("docs/guide", &edit_set("level", "business"), false)
+        .unwrap();
+    assert_eq!(
+        bare.read("stone/config.yml"),
+        format!("project: t\r\ntask_prefix: CS\r\nformat: {STORE_FORMAT}\r\n")
+    );
+
+    // (c) a newer store refuses every write and `check`, and reads still answer.
+    let newer = Store::new();
+    newer.write("stone/config.yml", "project: t\ntask_prefix: CS\nformat: 99\n");
+    newer.write("stone/tasks/CS-1.md", TASK);
+    let before = snapshot(&newer);
+    let repo = newer.repo();
+    let refused: Vec<(&str, Result<(), EngineError>)> = vec![
+        ("new", repo.create(&task("Third"), false).map(drop)),
+        (
+            "edit",
+            repo.edit("CS-1", &edit_set("priority", "high"), false).map(drop),
+        ),
+        ("config", repo.add_code_root("src", false).map(drop)),
+        ("check", repo.check().map(drop)),
+    ];
+    for (what, result) in refused {
+        let err = result.expect_err(what);
+        assert_eq!(err.to_string(), refusal, "{what}");
+        assert_eq!(err.kind(), ErrorKind::Invalid, "{what}");
+    }
+    assert_eq!(snapshot(&newer), before, "a refused write changed a file");
+    assert!(repo.get("CS-1").is_ok());
+    let hits = search(
+        &repo,
+        &SearchQuery {
+            text: "format".into(),
+            ..SearchQuery::default()
+        },
+    )
+    .unwrap();
+    assert!(!hits.hits.is_empty());
 }

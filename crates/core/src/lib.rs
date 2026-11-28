@@ -11,7 +11,8 @@ pub mod section;
 pub use error::{Error, Result};
 pub use id::{IdScheme, ItemId, ItemType, NumberedKind, Ref};
 pub use item::{
-    Actor, CONTAINER_KINDS, Fields, Item, LEVELS, LIST_KEYS, SCALAR_KEYS, SYSTEM_KINDS, Stamp, Trust, trust,
+    Actor, CONTAINER_KINDS, Fields, Item, LEVELS, LIST_KEYS, SCALAR_KEYS, STORE_FORMAT, SYSTEM_KINDS, Stamp, Trust,
+    format_of, trust,
 };
 pub use section::{
     C4Box, C4Rel, Checkbox, Diagram, Fact, Link, Section, USES_MAX_WORDS, UsesBullet, blocks, body_links, c4_parts,

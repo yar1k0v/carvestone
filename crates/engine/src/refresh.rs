@@ -1,4 +1,4 @@
-//! Brings `.stone/index.db` in line with the item files. The index is derived,
+//! Brings the `.stone/index-v<n>.db` index in line with the item files. The index is derived,
 //! so refresh never takes the store lock and never writes under `stone/`.
 //!
 //! A file whose mtime and size match its `files` row is skipped without being

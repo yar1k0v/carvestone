@@ -27,8 +27,10 @@ impl Layout {
             .map(Self::new)
     }
 
-    pub fn index_path(&self) -> PathBuf {
-        self.root.join(".stone").join("index.db")
+    /// The derived index `file` under `.stone/`. The caller names it by schema version, so two
+    /// builds with different schemas keep separate files.
+    pub fn index_path(&self, file: &str) -> PathBuf {
+        self.root.join(".stone").join(file)
     }
 
     /// File for an item id; the suffix is appended, not set, so `docs/v1.2` keeps its `.2`.

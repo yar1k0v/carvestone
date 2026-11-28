@@ -5,8 +5,10 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use carvestone_core::ItemId;
+use carvestone_core::{ItemId, STORE_FORMAT, eol, format_of};
 
+use crate::config::Config;
+use crate::frontmatter::Document;
 use crate::lock::WriteLock;
 use crate::store::{Store, StoreError};
 
@@ -124,7 +126,8 @@ impl Store {
     /// produced `text`, so two writers cannot overwrite each other from a stale copy.
     pub fn save(&self, lock: &WriteLock, id: &ItemId, text: &str) -> Result<(), StoreError> {
         lock.check(&self.layout)?;
-        write_atomic(&self.layout.item_path(id), text)
+        write_atomic(&self.layout.item_path(id), text)?;
+        self.raise_format(text)
     }
 
     /// Creates the item's file; `Exists` when the name is taken in any letter case.
@@ -134,7 +137,53 @@ impl Store {
         if taken(&path)? {
             return Err(StoreError::Exists(id.to_string()));
         }
-        write_atomic(&path, text)
+        write_atomic(&path, text)?;
+        self.raise_format(text)
+    }
+
+    /// Once an item needs store format 2 (a doc level or a `feature`), `stone/config.yml` says so,
+    /// so an older stone refuses to write or check this store instead of misjudging it. Only the
+    /// `format:` line changes. The caller holds the write lock, so the re-read cannot race.
+    fn raise_format(&self, text: &str) -> Result<(), StoreError> {
+        if self.config.format >= STORE_FORMAT {
+            return Ok(());
+        }
+        let Ok(doc) = Document::parse(text) else {
+            return Ok(());
+        };
+        if format_of(doc.get_str("level").as_deref(), doc.get_str("feature").is_some()) < STORE_FORMAT {
+            return Ok(());
+        }
+        let path = self.layout.data_dir.join("config.yml");
+        let old = fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
+        // The item is already saved: a config that does not parse is `check`'s to report, not this save's.
+        if Config::parse(&old).map_or(true, |config| config.format >= STORE_FORMAT) {
+            return Ok(());
+        }
+        let nl = eol(&old);
+        let line = format!("format: {STORE_FORMAT}");
+        let mut lines: Vec<String> = old.split_inclusive('\n').map(str::to_string).collect();
+        match lines.iter().position(|l| l.starts_with("format:")) {
+            Some(at) => {
+                let end = if lines[at].ends_with("\r\n") {
+                    "\r\n"
+                } else if lines[at].ends_with('\n') {
+                    "\n"
+                } else {
+                    ""
+                };
+                lines[at] = format!("{line}{end}");
+            }
+            None => {
+                if let Some(last) = lines.last_mut()
+                    && !last.ends_with('\n')
+                {
+                    last.push_str(nl);
+                }
+                lines.push(format!("{line}{nl}"));
+            }
+        }
+        write_atomic(&path, &lines.concat())
     }
 
     /// The root `index.md` as it is on disk; `None` when the store has none yet.

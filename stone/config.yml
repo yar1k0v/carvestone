@@ -11,3 +11,4 @@ definition_of_done:
   - Docs in stone/ touched by the change are updated or confirmed
   - "## Outcome says what was done and what was learned"
 code_roots: [crates/, web/]
+format: 2

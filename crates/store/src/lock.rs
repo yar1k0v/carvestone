@@ -47,6 +47,8 @@ impl Store {
     /// Takes the exclusive write lock for a whole read-modify-write. The OS drops it
     /// when the process dies, so there is no stale lock file to clean up.
     pub fn lock(&self) -> Result<WriteLock, StoreError> {
+        // Every write takes this lock, so a store from a newer stone is refused before anything is written.
+        self.check_format()?;
         let path = self.layout.lock_path();
         let io = |source: std::io::Error| StoreError::Io {
             path: path.display().to_string(),

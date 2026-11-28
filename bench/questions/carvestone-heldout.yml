@@ -1,0 +1,144 @@
+# Held-out plain questions over carvestone's own store, written without seeing search output or the tuning set.
+# Read by crates/engine/tests/bench_context.rs; totals only.
+- q: "How do I point stone at a language it has no built-in parser for, say Go or Kotlin, and does anything run on my machine when I do?"
+  kind: feature
+  expect:
+    - { id: docs/feature-code-graph, level: feature }
+    - { id: ADR-17, level: decision }
+    - { id: CS-193, level: work }
+    - { id: crates/graph/src/scip_read.rs#parse_scip, level: code }
+- q: "I'm about to change a function. How do I find out what could break, including which open tasks and docs touch it, and can I trust the answer?"
+  kind: feature
+  expect:
+    - { id: docs/feature-code-graph, level: feature }
+    - { id: docs/product-overview, level: product }
+    - { id: ADR-11, level: decision }
+    - { id: crates/engine/src/code_graph.rs#impact, level: code }
+- q: "What does an agent get handed when it starts a fresh session in a stone project, before it asks anything?"
+  kind: feature
+  expect:
+    - { id: docs/feature-agent-surface, level: feature }
+    - { id: CS-231, level: work }
+    - { id: CS-243, level: work }
+    - { id: crates/engine/src/project_map.rs#ProjectMap, level: code }
+- q: "Who is stone aimed at, and what is it deliberately not trying to be? Would it replace our wiki or Jira?"
+  kind: feature
+  expect:
+    - { id: docs/product-overview, level: product }
+    - { id: ADR-16, level: decision }
+    - { id: ADR-21, level: decision }
+- q: "How can I tell if a task is ready for a developer to start, and what happens if someone tries to start it anyway?"
+  kind: feature
+  expect:
+    - { id: docs/feature-planner, level: feature }
+    - { id: docs/product-strategy, level: business }
+    - { id: CS-233, level: work }
+    - { id: CS-240, level: work }
+    - { id: crates/engine/src/ready.rs#task_check, level: code }
+- q: "Can I edit docs or tasks from the browser UI, or only look at them? What can the owner do there?"
+  kind: feature
+  expect:
+    - { id: docs/feature-docs, level: feature }
+    - { id: docs/feature-planner, level: feature }
+    - { id: ADR-14, level: decision }
+    - { id: CS-148, level: work }
+    - { id: crates/server/src/write.rs#patch_item, level: code }
+- q: "Do I draw the architecture diagrams myself? How do I record that one service talks to another and get it onto the diagram?"
+  kind: feature
+  expect:
+    - { id: docs/feature-architecture, level: feature }
+    - { id: ADR-20, level: decision }
+    - { id: ADR-18, level: decision }
+    - { id: CS-194, level: work }
+- q: "Will stone remember what an agent learned in one session so another tool like Codex can use it later?"
+  kind: feature
+  expect:
+    - { id: docs/feature-memory, level: feature }
+    - { id: plans/m23-top-down-memory, level: spec }
+    - { id: M-23, level: work }
+    - { id: CS-303, level: work }
+- q: "How does a search turn my words into ranked results, and why does each hit cost so few tokens?"
+  kind: how
+  expect:
+    - { id: docs/feature-agent-surface, level: feature }
+    - { id: ADR-7, level: decision }
+    - { id: plans/m2-search, level: spec }
+    - { id: arch/carvestone/stone/search-index, level: arch }
+    - { id: crates/engine/src/search.rs#search, level: code }
+- q: "When I change a task's status from the command line, how does the file get updated without rewriting everything, and what stops two agents from writing at the same moment?"
+  kind: how
+  expect:
+    - { id: ADR-5, level: decision }
+    - { id: arch/carvestone/stone/store, level: arch }
+    - { id: CS-4, level: work }
+    - { id: crates/store/src/lock.rs#WriteLock, level: code }
+    - { id: crates/store/src/write.rs, level: code }
+- q: "How does stone decide how much text to print for a brief or a get, and what does it do when the answer has to be cut?"
+  kind: how
+  expect:
+    - { id: docs/feature-agent-surface, level: feature }
+    - { id: ADR-21, level: decision }
+    - { id: CS-232, level: work }
+    - { id: crates/engine/src/tiers.rs#fit, level: code }
+- q: "How does the code graph decide that a call link is certain rather than a name guess, and how are files grouped into modules?"
+  kind: how
+  expect:
+    - { id: plans/m3-code-graph, level: spec }
+    - { id: ADR-11, level: decision }
+    - { id: arch/carvestone/stone/graph, level: arch }
+    - { id: CS-33, level: work }
+    - { id: crates/graph/src/louvain.rs#louvain, level: code }
+- q: "How does stone connect a commit to a task, and how does it show everything behind one line of code?"
+  kind: how
+  expect:
+    - { id: ADR-6, level: decision }
+    - { id: plans/m4-git-history, level: spec }
+    - { id: CS-40, level: work }
+    - { id: crates/engine/src/why.rs#why, level: code }
+    - { id: crates/engine/src/commit_msg.rs#trailers_for, level: code }
+- q: "How does the local web server stay safe from other websites and other machines, and how does the page learn that a file changed on disk?"
+  kind: how
+  expect:
+    - { id: plans/m6-server-ui, level: spec }
+    - { id: arch/carvestone/stone/server, level: arch }
+    - { id: CS-48, level: work }
+    - { id: crates/server/src/guard.rs#AllowedHosts, level: code }
+    - { id: crates/server/src/watch.rs#Watcher, level: code }
+- q: "Why are tasks and docs committed to git while the search index and code graph are thrown away and rebuilt?"
+  kind: why
+  expect:
+    - { id: docs/product-overview, level: product }
+    - { id: ADR-1, level: decision }
+    - { id: ADR-11, level: decision }
+- q: "Why does stone read SQL and Terraform with ordinary Rust libraries instead of adding more language grammars?"
+  kind: why
+  expect:
+    - { id: ADR-22, level: decision }
+    - { id: CS-282, level: work }
+    - { id: CS-283, level: work }
+- q: "Why did the team delete all the framework-specific detection and refuse to let the config file name a command to run?"
+  kind: why
+  expect:
+    - { id: docs/feature-code-graph, level: feature }
+    - { id: ADR-17, level: decision }
+    - { id: CS-191, level: work }
+    - { id: CS-193, level: work }
+- q: "Why can a doc be renamed but a numbered task never can?"
+  kind: why
+  expect:
+    - { id: docs/feature-docs, level: feature }
+    - { id: ADR-4, level: decision }
+    - { id: CS-135, level: work }
+- q: "Why does the lookup of similar finished tasks skip some tasks and avoid embeddings?"
+  kind: why
+  expect:
+    - { id: ADR-12, level: decision }
+    - { id: CS-261, level: work }
+    - { id: crates/engine/src/precedents.rs#precedents, level: code }
+- q: "Why is stone being reshaped for agents first, and where does the extra cost of an agent build still sit after the fixes so far?"
+  kind: why
+  expect:
+    - { id: docs/product-strategy, level: business }
+    - { id: ADR-21, level: decision }
+    - { id: M-18, level: work }
+    - { id: docs/feature-agent-surface, level: feature }
