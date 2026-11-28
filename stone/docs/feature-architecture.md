@@ -3,10 +3,12 @@ type: doc
 title: Architecture
 status: stable
 created: 2026-11-11
-generated: { by: claude-code, at: 2026-11-11 }
+generated: { by: claude-code, at: '2026-11-28T13:46:11+00:00' }
 description: Systems, containers and components that own code, drawn as C4 diagrams.
 components: [arch/carvestone/stone/engine, arch/carvestone/stone/graph, arch/carvestone/stone/cli, arch/carvestone/web-ui/web]
 links: [ADR-8, ADR-13, ADR-17, ADR-18, ADR-20]
+verified: [{ by: claude-code, at: '2026-11-28T13:37:38+00:00' }]
+level: feature
 ---
 
 Stone holds the design as one file per system, container and component in `stone/arch/`, and draws C4 levels 1 to 3 from them.
@@ -22,7 +24,7 @@ Status: live
 - The web UI shows two diagrams. System architecture is C4 level 1. Solution architecture is level 2. A click on a container opens its level 3 diagram ([[ADR-18]]).
 - `stone arch hld` prints the high-level design. `stone arch lld <container>` prints one container ([[ADR-13]]).
 - Stone checks only the links the build proves: imports, shared libraries and project references. It never calls a written run-time connection wrong ([[ADR-17]]).
-- The code graph reports drift: the code depends on a component that `uses` does not list, or the reverse.
+- The code graph reports drift: the code depends on a component that `uses` does not list, or the reverse. An edge found by name only (`inferred`) never raises the code-side warning ([[CS-203]]).
 - Tests, benchmarks and generated code count for no element's dependencies.
 
 ## Commands
@@ -34,8 +36,8 @@ Status: live
 | `stone arch c4` | Print a diagram as Mermaid text |
 | `stone arch connect` | Write one connection |
 | `stone arch gaps` | List what the design lacks, each with the command that fixes it |
-| `stone arch map [--write]` | Propose the code folder of each element without `code` |
-| `stone scan` | Write draft components for code no element owns |
+| `stone arch map [--write]` | Propose the code folder of each element without `code`; `--pick <id>=<folder>` saves one |
+| `stone scan [--dry-run] [--prune]` | Write draft components for code no element owns; `--prune` deletes drafts whose files another element now owns |
 | `stone code explain <component>` | Show entry points, files, key symbols and dependencies |
 | `stone code entries [<component>]` | Show where execution starts |
 | `stone check` | Report files owned twice, or by no element |
@@ -49,6 +51,8 @@ Status: live
 
 ## Planned
 
-- [[CS-203]]: no false `arch-drift` warnings from inferred edges.
-- [[CS-184]]: the ownership check skips non-code files under named code roots.
-- [[CS-239]]: `cli` lists `core` in `uses` but no code edge exists.
+Nothing open. [[CS-203]], [[CS-184]] and [[CS-239]] are done.
+
+## Why
+
+Diagrams drift from the code and agents never read them. Architecture keeps each system, container and component as data that owns code, and draws C4 from it, so people see the design and agents learn which part does what before they change it. Architects and agents write the parts and connections; everyone reads `stone arch` and the Architecture page.

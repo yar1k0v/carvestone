@@ -3,10 +3,12 @@ type: doc
 title: Agent surface
 status: draft
 created: 2026-11-11
-generated: { by: claude-code, at: 2026-11-11 }
+generated: { by: claude-code, at: '2026-11-28T13:46:13+00:00' }
 description: How an agent reads from and writes to Stone, through the CLI, search, guides and a read-only MCP server.
 components: [arch/carvestone/stone/cli, arch/carvestone/stone/mcp, arch/carvestone/stone/engine]
 links: [ADR-7, ADR-21]
+verified: [{ by: claude-code, at: '2026-11-28T13:37:37+00:00' }]
+level: feature
 ---
 
 Agents use the `stone` CLI. Stone answers in small results with ids and line ranges.
@@ -16,25 +18,33 @@ Status: live (read surface changes planned, ADR-21)
 ## What it does
 
 - Every command takes `--json`. Writes take `--dry-run`.
-- `stone search <words>` finds sections of docs, tasks, plans, decisions, architecture items and code symbols. It ranks by BM25 and boosts items linked to `--from` or `--component` ([[ADR-7]]).
-- A hit costs about 40 tokens. `--budget N` caps the output. `stone get <id>#<anchor>` expands one section.
-- `stone instructions [topic]` prints a guide: overview, plan, do, finish, debug or design. The guides name only the map, the brief, search, get and the writes.
+- `stone search <words>` finds sections of docs, tasks, plans, decisions, architecture items and code symbols. It ranks by BM25 and boosts items linked to `--from` or `--component` ([[ADR-7]]). `--type`, `--status` and `--milestone` narrow it.
+- A hit costs about 40 tokens. `stone get <id>#<anchor>` expands one section.
+- Stone decides the size of an answer. Critical parts print whole, optional parts shrink, and a cut answer ends with one line that names what it left out and how large it is ([[CS-232]]). `--budget N` (tokens, chars / 4) overrides the size on `search`, `get`, `list`, `map`, `brief`, `why`, `history`, `timeline`, `precedents`, `instructions`, `arch hld`, `arch lld`, `arch gaps` and the `code` queries.
+- `stone brief <id>` answers in one call: the item, its links and backlinks, entry points, outlines of its code and the finished tasks like it. It takes a task, doc, decision, plan or architecture id. The default is about 2,000 tokens, and the item and its links are never cut.
+- An empty code answer says what Stone indexes for the language, what it never indexes, and the `git grep` command to run next ([[CS-230]]).
+- `stone task check <id>` lists what a task lacks before work can start. `stone task move <id> in-progress` and `stone edit <id> --set status=in-progress` refuse an unready task unless `--force` is given ([[CS-233]]).
+- `stone instructions [topic]` prints a guide: overview, plan, do, finish, debug or design. The guides name the map, the brief, search, get and the writes.
 - `stone instructions --write` adds the Stone block to `CLAUDE.md` or `AGENTS.md`.
 - `stone init` offers a Claude Code SessionStart hook that prints `stone map`; `stone map --install-hook` adds it later. The Stone block tells other agents to run `stone map` first.
 - `stone mcp` serves `search`, `get`, `list` and `code` over MCP, for clients that cannot run a shell. Nothing turns it on by default.
-- Writes always go through the CLI. An agent edit is stamped as the agent.
+- Writes always go through the CLI. An agent edit is stamped as the agent. Agents other than Claude Code set `STONE_AGENT=<name>`.
+- `stone edit <id> --verify --by <name>` stamps an item as re-read and still true.
 - Library lookups go to Docs MCP (`search_docs`), using the `libraries` of a component.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `stone map` | Print the project at the start of a session, within 600 tokens |
-| `stone search <words>` | Find sections by words, with `--from`, `--component`, `--type`, `--limit` and `--budget` |
+| `stone map` | Print the project at the start of a session: components, tasks in review, ready tasks, milestones and git state |
+| `stone search <words>` | Find sections by words, with `--from`, `--component`, `--type`, `--status`, `--milestone`, `--limit` and `--budget` |
+| `stone brief <id>` | Everything a task, doc, decision, plan or architecture item needs, in one answer |
 | `stone get <id>[#<anchor>]` | Print an item or one section |
 | `stone list` | List items, filtered by type, status, milestone or component |
 | `stone code ...` | Query the code graph |
+| `stone why`, `stone history`, `stone precedents`, `stone timeline` | Explain code and items through commits, tasks and decisions |
 | `stone task next` | List the tasks that are ready to start |
+| `stone task check <id>` | List what a task lacks before it counts as ready |
 | `stone commit-msg` | Print the trailers for the task in progress |
 | `stone instructions [topic] [--write]` | Print or install the agent guide |
 | `stone mcp` | Serve the read-only MCP tools |
@@ -42,9 +52,7 @@ Status: live (read surface changes planned, ADR-21)
 ## Limits
 
 - ⚠ The MCP server is read-only. It has no write tool.
-- ⚠ `--budget` is not accepted by every read command ([[CS-229]]).
-- ⚠ An empty code answer does not say what Stone does not index, and `uses` finds nothing for Rust constants ([[CS-230]], [[CS-223]]).
-- Output size is set by the caller. Stone does not decide it yet.
+- ⚠ `stone task next` and `stone task check` do not take `--budget`.
 
 ## Planned
 
@@ -52,12 +60,16 @@ Status: live (read surface changes planned, ADR-21)
 
 | Part | Status | Task |
 | --- | --- | --- |
-| Wrong and empty answers fixed | planned | [[CS-230]], [[CS-223]] |
-| `--budget` on every read command | planned | [[CS-229]] |
-| Output tiers: Stone decides the size of an answer | planned | [[CS-232]] |
+| Wrong and empty answers fixed | live | [[CS-230]], [[CS-223]] |
+| `--budget` on every read command | live | [[CS-229]] |
+| Output tiers: Stone decides the size of an answer | live | [[CS-232]] |
 | Project map at the start of a session | live | [[CS-231]] |
-| Task brief and task pack: `stone brief` | planned | [[CS-202]] |
-| Ready check before a task counts as ready | planned | [[CS-233]] |
+| Task brief: `stone brief` | live | [[CS-202]] |
+| Ready check before a task counts as ready | live | [[CS-233]] |
 | Agent guide with two pushes, two pulls and the writes | live | [[CS-234]] |
-| Freshness proof on each item or section | planned | no task yet |
+| Freshness proof on each item | live: `stone edit --verify --by`; not per section | no task yet |
 | Tokens, turns and first-review result per task | planned | no task yet |
+
+## Why
+
+An agent is only as good as the context it gets. The agent surface is how any agent reads and writes Stone: small answers with ids, a session map, a task brief, and the guides that teach the workflow. The goal is correct work for few tokens and no questions back to the owner.

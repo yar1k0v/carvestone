@@ -51,7 +51,7 @@ It is a single binary, works offline and needs no account.
 
 ### Build from source
 
-You need Rust 1.89 and Node with pnpm.
+You need Rust 1.89 (`rust-toolchain.toml` pins it), Node 24 or newer, and pnpm 11 (the `packageManager` in `web/package.json`).
 
 ```bash
 git clone https://github.com/yar1k0v/carvestone
@@ -164,7 +164,7 @@ The repo ships its Claude Code setup in `.claude/` and `CLAUDE.md`. Setup steps:
 
 `scripts/build.sh [patch|minor|major]` builds the release binary with the UI into `build/`. With an argument it first bumps the version in `Cargo.toml`. It never commits or tags.
 
-`stone --version` names the commit, for example `stone 0.1.0+<commit>`. A `.dirty` suffix means the tree had uncommitted changes.
+`stone --version` names the commit, for example `stone 0.3.0+<commit>`. A `.dirty` suffix means the tree had uncommitted changes.
 
 To release, commit the bump, then push the tag `v<version>`. The release workflow fails when the tag and `Cargo.toml` differ.
 
