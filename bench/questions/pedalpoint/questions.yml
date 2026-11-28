@@ -1,0 +1,122 @@
+# Plain questions over the pedalpoint fixture store (a made-up bike-sharing product), written by the builder of the sets split
+# before the first run on it. Read by crates/engine/tests/bench_context.rs, set pedalpoint.
+# Rules for sets, absence questions and done tasks: bench/questions/README.md.
+# Done tasks (PP-1 to PP-4, PP-7) are expected only where their paths hold a code expectation's file or their text states what the question asks.
+# Absence proofs (checked by listing the store, not by search): no item mentions refunds or subscriptions; docs/feature-station-map has no spec and no
+# decision (stone/decisions holds ADR-1..ADR-3 about billing, unlock and the stack; stone/plans holds only billing-rollout).
+- q: "How does a rider get a bike at a station, and what happens to the booking?"
+  kind: feature
+  expect:
+    - { id: docs/feature-ride-booking, level: feature }
+    - { id: PP-1, level: work }
+    - { id: src/rides/booking.py#book_bike, level: code }
+    - { id: arch/pedalpoint/api/rides, level: arch }
+    - { id: docs/product-overview, level: product }
+- q: "Why does the bike unlock with a code and not with a QR scan?"
+  kind: why
+  expect:
+    - { id: ADR-2, level: decision }
+    - { id: PP-2, level: work }
+    - { id: docs/feature-ride-booking, level: feature }
+    - { id: src/rides/booking.py#unlock_code, level: code }
+- q: "How is the price of a ride worked out?"
+  kind: how
+  expect:
+    - { id: docs/spec-billing, level: spec }
+    - { id: ADR-1, level: decision }
+    - { id: PP-3, level: work }
+    - { id: src/billing/pricing.py#price_ride, level: code }
+    - { id: arch/pedalpoint/api/billing, level: arch }
+    - { id: docs/feature-billing, level: feature }
+- q: "What stops a rider from paying a huge bill when they forget to dock a bike?"
+  kind: feature
+  expect:
+    - { id: PP-4, level: work }
+    - { id: ADR-1, level: decision }
+    - { id: docs/business-case, level: business }
+    - { id: docs/feature-billing, level: feature }
+    - { id: src/billing/pricing.py#daily_cap, level: code }
+- q: "When do riders get their invoice, and what stops it going out twice?"
+  kind: how
+  expect:
+    - { id: PP-6, level: work }
+    - { id: PP-5, level: work }
+    - { id: docs/feature-billing, level: feature }
+    - { id: src/jobs/monthly.py#run_monthly_invoices, level: code }
+    - { id: arch/pedalpoint/jobs, level: arch }
+    - { id: plans/billing-rollout, level: spec }
+- q: "What is printed on a monthly invoice?"
+  kind: how
+  expect:
+    - { id: docs/spec-billing, level: spec }
+    - { id: PP-5, level: work }
+    - { id: src/billing/invoice.py#build_invoice, level: code }
+    - { id: docs/feature-billing, level: feature }
+- q: "How does a rider see which stations have a free bike?"
+  kind: feature
+  expect:
+    - { id: docs/feature-station-map, level: feature }
+    - { id: PP-7, level: work }
+    - { id: src/stations/stations.py#nearest_stations, level: code }
+    - { id: arch/pedalpoint/api/stations, level: arch }
+- q: "Where can a rider end the trip, and how do they know a dock is free?"
+  kind: feature
+  expect:
+    - { id: PP-8, level: work }
+    - { id: docs/feature-station-map, level: feature }
+    - { id: src/stations/stations.py#free_docks, level: code }
+    - { id: docs/feature-ride-booking, level: feature }
+- q: "What is Pedalpoint for, and who uses it?"
+  kind: feature
+  expect:
+    - { id: docs/product-overview, level: product }
+    - { id: docs/business-case, level: business }
+- q: "Why does Pedalpoint charge per started minute and not a flat price per ride?"
+  kind: why
+  expect:
+    - { id: ADR-1, level: decision }
+    - { id: docs/feature-billing, level: feature }
+    - { id: docs/business-case, level: business }
+    - { id: arch/pedalpoint/api/billing, level: arch }
+- q: "How does the business make money, and how many rides a day does it need?"
+  kind: feature
+  expect:
+    - { id: docs/business-case, level: business }
+    - { id: docs/product-overview, level: product }
+- q: "Why is the first release built with Python and SQLite?"
+  kind: why
+  expect:
+    - { id: ADR-3, level: decision }
+    - { id: docs/product-overview, level: product }
+- q: "How long is a bike held for a rider after booking, and what if they do not unlock it?"
+  kind: how
+  expect:
+    - { id: PP-1, level: work }
+    - { id: docs/feature-ride-booking, level: feature }
+    - { id: src/rides/booking.py#book_bike, level: code }
+    - { id: PP-2, level: work }
+- q: "Which work is planned to get the first invoices out on 1 December?"
+  kind: feature
+  expect:
+    - { id: plans/billing-rollout, level: spec }
+    - { id: M-2, level: work }
+    - { id: PP-5, level: work }
+    - { id: PP-6, level: work }
+- q: "How old can the number of free bikes on the map be, and why?"
+  kind: how
+  expect:
+    - { id: docs/feature-station-map, level: feature }
+    - { id: arch/pedalpoint, level: arch }
+    - { id: src/stations/stations.py, level: code }
+- q: "Can a rider get a refund for a ride that was billed by mistake?"
+  kind: absence
+  absent: [feature, spec, decision, work]
+- q: "Does Pedalpoint offer a monthly subscription for unlimited rides?"
+  kind: absence
+  absent: [feature, spec, decision, work]
+- q: "Is there a written spec for how the station map refreshes its counts?"
+  kind: absence
+  absent: [spec]
+- q: "Is there a decision record for how the station map gets its numbers?"
+  kind: absence
+  absent: [decision]

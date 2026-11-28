@@ -1,4 +1,5 @@
 # Held-out plain questions over carvestone's own store, written without seeing search output or the tuning set.
+# Written 2026-11-28 by a separate Sonnet helper agent that read only the docs, arch, decisions, README and code; it never saw search output or the tuning set. Its one memory question moved to the after-milestone set.
 # Read by crates/engine/tests/bench_context.rs; totals only.
 - q: "How do I point stone at a language it has no built-in parser for, say Go or Kotlin, and does anything run on my machine when I do?"
   kind: feature
@@ -50,13 +51,6 @@
     - { id: ADR-20, level: decision }
     - { id: ADR-18, level: decision }
     - { id: CS-194, level: work }
-- q: "Will stone remember what an agent learned in one session so another tool like Codex can use it later?"
-  kind: feature
-  expect:
-    - { id: docs/feature-memory, level: feature }
-    - { id: plans/m23-top-down-memory, level: spec }
-    - { id: M-23, level: work }
-    - { id: CS-303, level: work }
 - q: "How does a search turn my words into ranked results, and why does each hit cost so few tokens?"
   kind: how
   expect:

@@ -1,0 +1,13 @@
+project: pedalpoint
+task_prefix: PP
+statuses: [draft, todo, in-progress, review, done, archived]
+milestone_statuses: [planned, active, done]
+plan_statuses: [draft, active, done]
+decision_statuses: [proposed, accepted, superseded]
+task_kinds: [feature, chore, spike, bug]
+priorities: [high, medium, low]
+definition_of_done:
+  - python -m unittest passes
+  - "## Outcome says what was done and what was learned"
+code_roots: [src/]
+format: 2

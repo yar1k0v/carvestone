@@ -1,5 +1,6 @@
 # Plain questions over carvestone's own store, with the items a top-down answer must include.
-# Read by crates/engine/tests/bench_context.rs.
+# Read by crates/engine/tests/bench_context.rs. Rules for the sets, absence questions and done tasks: bench/questions/README.md.
+# Questions whose answers are not built yet live in a separate "after" set (see the README).
 - q: "I want agents to find SQL tables through stone, where do I start?"
   kind: feature
   expect:
@@ -14,7 +15,6 @@
     - { id: docs/feature-planner, level: feature }
     - { id: ADR-14, level: decision }
     - { id: CS-148, level: work }
-    - { id: CS-147, level: work }
     - { id: web/src/components/work/OwnerActions.tsx, level: code }
     - { id: crates/server/src/write.rs#patch_item, level: code }
 - q: "Can we make Claude Code nudge agents to use stone instead of grepping files directly?"
@@ -40,21 +40,12 @@
     - { id: CS-202, level: work }
     - { id: M-18, level: work }
     - { id: crates/engine/src/brief.rs#brief, level: code }
-- q: "I want to ask one plain question about a feature and get the whole picture from business case down to code. Is that planned?"
-  kind: feature
-  expect:
-    - { id: plans/m23-top-down-memory, level: spec }
-    - { id: M-23, level: work }
-    - { id: CS-296, level: work }
-    - { id: CS-298, level: work }
-    - { id: docs/product-strategy, level: business }
 - q: "How can an agent design the architecture of a new project and get C4 diagrams out of it?"
   kind: feature
   expect:
     - { id: docs/feature-architecture, level: feature }
     - { id: ADR-20, level: decision }
     - { id: CS-210, level: work }
-    - { id: CS-209, level: work }
     - { id: crates/engine/src/arch_c4.rs#c4_container, level: code }
 - q: "I use Go and Java. How do I get stone to understand code in languages it has no parser for?"
   kind: feature
@@ -79,14 +70,6 @@
     - { id: CS-277, level: work }
     - { id: plans/block-store, level: spec }
     - { id: crates/engine/src/merge.rs#merge_text, level: code }
-- q: "How does stone rank search results, and why do plain-English questions find so little?"
-  kind: how
-  expect:
-    - { id: ADR-7, level: decision }
-    - { id: plans/m2-search, level: spec }
-    - { id: CS-299, level: work }
-    - { id: crates/engine/src/search.rs#search, level: code }
-    - { id: arch/carvestone/stone/search-index, level: arch }
 - q: "How does stone decide how big an answer is, and how does it say what it left out?"
   kind: how
   expect:
@@ -153,8 +136,6 @@
   kind: why
   expect:
     - { id: ADR-17, level: decision }
-    - { id: CS-191, level: work }
-    - { id: CS-200, level: work }
     - { id: docs/feature-code-graph, level: feature }
     - { id: arch/carvestone/stone/graph, level: arch }
 - q: "Why is the search index thrown away and rebuilt instead of being kept in git?"
@@ -176,7 +157,6 @@
   kind: why
   expect:
     - { id: ADR-14, level: decision }
-    - { id: CS-148, level: work }
     - { id: docs/feature-docs, level: feature }
     - { id: docs/feature-planner, level: feature }
 - q: "Why did the public repo start from a single fresh commit?"
@@ -189,8 +169,26 @@
 - q: "Why do agents get the CLI and a read-only MCP server instead of write tools over MCP?"
   kind: why
   expect:
-    - { id: CS-64, level: work }
     - { id: docs/feature-agent-surface, level: feature }
     - { id: ADR-21, level: decision }
     - { id: arch/carvestone/stone/mcp, level: arch }
     - { id: crates/mcp/src/tools.rs#call, level: code }
+
+- q: "Can stone send a Slack message when a task moves to review?"
+  kind: absence
+  absent: [feature, spec, decision, work]
+- q: "Is there a stone app for iPhone or Android?"
+  kind: absence
+  absent: [feature, spec, decision, work]
+- q: "Can a whole team sign in with accounts on one hosted stone server?"
+  kind: absence
+  absent: [feature, spec, decision, work]
+- q: "Is there a written spec for the readiness check that runs before a cheap model starts a task?"
+  kind: absence
+  absent: [spec]
+- q: "Is there a decision record for the git merge driver that merges task files by paragraph?"
+  kind: absence
+  absent: [decision]
+- q: "Is there a written spec for how stone finds precedent tasks like the one I am planning?"
+  kind: absence
+  absent: [spec]

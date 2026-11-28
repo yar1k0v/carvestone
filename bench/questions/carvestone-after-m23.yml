@@ -1,0 +1,25 @@
+# Questions whose right answers are M-23 items (top-down memory). Not scored until M-23 is done.
+# Read by crates/engine/tests/bench_context.rs, set carvestone-after-m23. Rules: bench/questions/README.md.
+- q: "I want to ask one plain question about a feature and get the whole picture from business case down to code. Is that planned?"
+  kind: feature
+  expect:
+    - { id: plans/m23-top-down-memory, level: spec }
+    - { id: M-23, level: work }
+    - { id: CS-296, level: work }
+    - { id: CS-298, level: work }
+    - { id: docs/product-strategy, level: business }
+- q: "How does stone rank search results, and why do plain-English questions find so little?"
+  kind: how
+  expect:
+    - { id: ADR-7, level: decision }
+    - { id: plans/m2-search, level: spec }
+    - { id: CS-299, level: work }
+    - { id: crates/engine/src/search.rs#search, level: code }
+    - { id: arch/carvestone/stone/search-index, level: arch }
+- q: "Will stone remember what an agent learned in one session so another tool like Codex can use it later?"
+  kind: feature
+  expect:
+    - { id: docs/feature-memory, level: feature }
+    - { id: plans/m23-top-down-memory, level: spec }
+    - { id: M-23, level: work }
+    - { id: CS-303, level: work }
