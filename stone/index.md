@@ -102,6 +102,7 @@ okf_version: "0.2"
 - [M-21: Languages installed on demand](milestones/M-21.md)
 - [M-22: Schemas, infra and agent hooks](milestones/M-22.md) - Agents find SQL tables, Terraform resources and config keys through stone, and Claude Code points agents at stone before a raw Read or Grep.
 - [M-23: Top-down context, skills and shared memory](milestones/M-23.md) - An agent that starts from a plain question walks business case, feature, spec, architecture, tasks and code in one or two calls; every harness learns stone from its own skills; sessions from any harness build one shared…
+- [M-24: Drill-down map: overview with health signals and links to drill into](milestones/M-24.md)
 
 # Tasks
 
@@ -401,3 +402,8 @@ okf_version: "0.2"
 - [CS-313: Format experiment with small local models](tasks/CS-313.md) - Six layouts of the same content at three budgets on three or four local 4B to 14B models plus one hosted model, 40 questions in bench/questions/format.yml (locate, fact, update, absence, next step), exact-match scoring…
 - [CS-314: Remove the old Claude Code crew setup](tasks/CS-314.md) - The owner is redoing the agent setup across projects. CLAUDE.md and .claude/ (crew agents, hooks, rules, skills, settings.json) go; docs/contributing-with-claude.md still describes them and goes with the new setup.
 - [CS-315: Keep only a durable core of tests](tasks/CS-315.md) - Owner rule 2026-11-28: the tool will keep changing, so tests that pin exact output text, snapshots, token counts or layout are deleted. Keep a short core set of behavioural tests per feature (an item is found, a write…
+- [CS-316: Map top screen with health signals per line (stale, blocked, missing links, failing checks, recent change)](tasks/CS-316.md)
+- [CS-317: Every map line ends with its drill command](tasks/CS-317.md)
+- [CS-318: Fill missing links: feature to components to code, feature to tasks (check warns when absent)](tasks/CS-318.md)
+- [CS-319: Prefetch the most likely drill for small models](tasks/CS-319.md)
+- [CS-320: Benchmark: agent answers by drilling in at most 3 steps](tasks/CS-320.md)
