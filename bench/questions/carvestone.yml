@@ -1,0 +1,196 @@
+# Plain questions over carvestone's own store, with the items a top-down answer must include.
+# Read by crates/engine/tests/bench_context.rs.
+- q: "I want agents to find SQL tables through stone, where do I start?"
+  kind: feature
+  expect:
+    - { id: M-22, level: work }
+    - { id: ADR-22, level: decision }
+    - { id: CS-283, level: work }
+    - { id: docs/feature-code-graph, level: feature }
+    - { id: crates/graph/src/lib.rs#extract, level: code }
+- q: "How do people review and accept tasks on the board in the browser?"
+  kind: feature
+  expect:
+    - { id: docs/feature-planner, level: feature }
+    - { id: ADR-14, level: decision }
+    - { id: CS-148, level: work }
+    - { id: CS-147, level: work }
+    - { id: web/src/components/work/OwnerActions.tsx, level: code }
+    - { id: crates/server/src/write.rs#patch_item, level: code }
+- q: "Can we make Claude Code nudge agents to use stone instead of grepping files directly?"
+  kind: feature
+  expect:
+    - { id: CS-286, level: work }
+    - { id: ADR-22, level: decision }
+    - { id: M-22, level: work }
+    - { id: docs/feature-agent-surface, level: feature }
+- q: "What does an agent see when a session starts, and how is the project map put there?"
+  kind: feature
+  expect:
+    - { id: docs/feature-agent-surface, level: feature }
+    - { id: CS-231, level: work }
+    - { id: CS-243, level: work }
+    - { id: crates/engine/src/project_map.rs#project_map, level: code }
+    - { id: crates/engine/src/session_hook.rs#apply, level: code }
+- q: "I want a cheap model to build a task without asking questions. What does stone give it at task start?"
+  kind: feature
+  expect:
+    - { id: docs/product-strategy, level: business }
+    - { id: ADR-21, level: decision }
+    - { id: CS-202, level: work }
+    - { id: M-18, level: work }
+    - { id: crates/engine/src/brief.rs#brief, level: code }
+- q: "I want to ask one plain question about a feature and get the whole picture from business case down to code. Is that planned?"
+  kind: feature
+  expect:
+    - { id: plans/m23-top-down-memory, level: spec }
+    - { id: M-23, level: work }
+    - { id: CS-296, level: work }
+    - { id: CS-298, level: work }
+    - { id: docs/product-strategy, level: business }
+- q: "How can an agent design the architecture of a new project and get C4 diagrams out of it?"
+  kind: feature
+  expect:
+    - { id: docs/feature-architecture, level: feature }
+    - { id: ADR-20, level: decision }
+    - { id: CS-210, level: work }
+    - { id: CS-209, level: work }
+    - { id: crates/engine/src/arch_c4.rs#c4_container, level: code }
+- q: "I use Go and Java. How do I get stone to understand code in languages it has no parser for?"
+  kind: feature
+  expect:
+    - { id: docs/feature-code-graph, level: feature }
+    - { id: ADR-17, level: decision }
+    - { id: CS-193, level: work }
+    - { id: CS-206, level: work }
+    - { id: crates/graph/src/scip_read.rs#parse_scip, level: code }
+- q: "What is Stone for, and who is meant to use it, people or agents?"
+  kind: feature
+  expect:
+    - { id: docs/product-overview, level: product }
+    - { id: docs/product-strategy, level: business }
+    - { id: ADR-21, level: decision }
+    - { id: ADR-16, level: decision }
+- q: "Two teammates edit the same task file on different branches. What happens at merge time?"
+  kind: feature
+  expect:
+    - { id: M-20, level: work }
+    - { id: CS-272, level: work }
+    - { id: CS-277, level: work }
+    - { id: plans/block-store, level: spec }
+    - { id: crates/engine/src/merge.rs#merge_text, level: code }
+- q: "How does stone rank search results, and why do plain-English questions find so little?"
+  kind: how
+  expect:
+    - { id: ADR-7, level: decision }
+    - { id: plans/m2-search, level: spec }
+    - { id: CS-299, level: work }
+    - { id: crates/engine/src/search.rs#search, level: code }
+    - { id: arch/carvestone/stone/search-index, level: arch }
+- q: "How does stone decide how big an answer is, and how does it say what it left out?"
+  kind: how
+  expect:
+    - { id: ADR-21, level: decision }
+    - { id: CS-232, level: work }
+    - { id: CS-244, level: work }
+    - { id: crates/engine/src/tiers.rs#fit, level: code }
+    - { id: docs/feature-agent-surface, level: feature }
+- q: "How does stone check that a task is ready before a cheap model starts on it?"
+  kind: how
+  expect:
+    - { id: CS-233, level: work }
+    - { id: CS-240, level: work }
+    - { id: docs/feature-planner, level: feature }
+    - { id: docs/product-strategy, level: business }
+    - { id: crates/engine/src/ready.rs, level: code }
+- q: "How does the code graph tell an exact link from a guessed one, and how does impact use it?"
+  kind: how
+  expect:
+    - { id: ADR-11, level: decision }
+    - { id: docs/feature-code-graph, level: feature }
+    - { id: arch/carvestone/stone/graph, level: arch }
+    - { id: crates/graph/src/resolve.rs, level: code }
+    - { id: crates/engine/src/code_graph.rs, level: code }
+- q: "How does the browser learn that a file changed on disk and refresh itself?"
+  kind: how
+  expect:
+    - { id: CS-48, level: work }
+    - { id: plans/m6-server-ui, level: spec }
+    - { id: arch/carvestone/stone/server, level: arch }
+    - { id: crates/server/src/watch.rs, level: code }
+    - { id: crates/server/src/events.rs, level: code }
+- q: "How does stone find the commits, tasks and decisions behind a line of code?"
+  kind: how
+  expect:
+    - { id: ADR-6, level: decision }
+    - { id: CS-40, level: work }
+    - { id: docs/product-overview, level: product }
+    - { id: arch/carvestone/stone/git, level: arch }
+    - { id: crates/engine/src/why.rs#why, level: code }
+- q: "How does stone pick finished tasks that are like the one I am planning?"
+  kind: how
+  expect:
+    - { id: ADR-12, level: decision }
+    - { id: CS-111, level: work }
+    - { id: CS-261, level: work }
+    - { id: crates/engine/src/precedents.rs#precedents, level: code }
+- q: "How do edits to a task file stay small in git, and how is a write kept safe from half-written files?"
+  kind: how
+  expect:
+    - { id: ADR-5, level: decision }
+    - { id: CS-3, level: work }
+    - { id: CS-4, level: work }
+    - { id: crates/store/src/frontmatter.rs, level: code }
+    - { id: crates/store/src/write.rs#write_atomic, level: code }
+- q: "How does stone know a doc has gone stale after the code changed?"
+  kind: how
+  expect:
+    - { id: docs/feature-docs, level: feature }
+    - { id: CS-44, level: work }
+    - { id: ADR-21, level: decision }
+    - { id: crates/engine/src/stale.rs#staleness, level: code }
+- q: "Why did we drop framework detection?"
+  kind: why
+  expect:
+    - { id: ADR-17, level: decision }
+    - { id: CS-191, level: work }
+    - { id: CS-200, level: work }
+    - { id: docs/feature-code-graph, level: feature }
+    - { id: arch/carvestone/stone/graph, level: arch }
+- q: "Why is the search index thrown away and rebuilt instead of being kept in git?"
+  kind: why
+  expect:
+    - { id: ADR-1, level: decision }
+    - { id: ADR-11, level: decision }
+    - { id: docs/product-overview, level: product }
+    - { id: arch/carvestone/stone/store, level: arch }
+    - { id: crates/index/src/rebuild.rs#rebuild, level: code }
+- q: "Why is stone one Rust binary with the web UI inside it?"
+  kind: why
+  expect:
+    - { id: ADR-2, level: decision }
+    - { id: ADR-10, level: decision }
+    - { id: arch/carvestone/stone/server, level: arch }
+    - { id: crates/server/src/ui.rs, level: code }
+- q: "Why can the web UI only accept, send back or move a task, and not edit text?"
+  kind: why
+  expect:
+    - { id: ADR-14, level: decision }
+    - { id: CS-148, level: work }
+    - { id: docs/feature-docs, level: feature }
+    - { id: docs/feature-planner, level: feature }
+- q: "Why did the public repo start from a single fresh commit?"
+  kind: why
+  expect:
+    - { id: ADR-19, level: decision }
+    - { id: CS-198, level: work }
+    - { id: CS-225, level: work }
+    - { id: M-17, level: work }
+- q: "Why do agents get the CLI and a read-only MCP server instead of write tools over MCP?"
+  kind: why
+  expect:
+    - { id: CS-64, level: work }
+    - { id: docs/feature-agent-surface, level: feature }
+    - { id: ADR-21, level: decision }
+    - { id: arch/carvestone/stone/mcp, level: arch }
+    - { id: crates/mcp/src/tools.rs#call, level: code }
