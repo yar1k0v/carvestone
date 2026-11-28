@@ -7,6 +7,8 @@ use serde::Serialize;
 use crate::arch_graph::arch_graph;
 use crate::code::CodeQuery;
 use crate::code_entries;
+use crate::ladder::RungKind;
+use crate::project_tree::docs_at;
 use crate::query::{ListFilter, ListRow};
 use crate::repo::{EngineError, Repo};
 
@@ -17,6 +19,10 @@ pub const READY: usize = 5;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectMap {
     pub project: String,
+    /// The first product doc, when the store has one.
+    pub product: Option<MapDoc>,
+    /// The feature docs, by id.
+    pub features: Vec<MapDoc>,
     pub git: Option<GitState>,
     pub components: Vec<MapComponent>,
     pub review: Vec<MapTask>,
@@ -39,6 +45,15 @@ pub struct MapComponent {
     pub title: String,
     pub code: Vec<String>,
     pub entries: Vec<String>,
+}
+
+/// A product or feature doc as the map names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MapDoc {
+    pub id: String,
+    pub title: String,
+    pub status: Option<String>,
+    pub description: Option<String>,
 }
 
 /// A task as a session reads it: its id and its title.
@@ -150,6 +165,23 @@ impl Repo {
             });
         }
 
+        let snapshot = self.snapshot()?;
+        let doc = |entry: &carvestone_store::Entry| MapDoc {
+            id: snapshot.label(entry),
+            title: entry
+                .item
+                .as_ref()
+                .and_then(|item| item.fields.title.clone())
+                .unwrap_or_default(),
+            status: entry.item.as_ref().and_then(|item| item.fields.status.clone()),
+            description: entry.item.as_ref().and_then(|item| item.fields.description.clone()),
+        };
+        let product = docs_at(&snapshot, RungKind::Product).first().map(|entry| doc(*entry));
+        let features = docs_at(&snapshot, RungKind::Feature)
+            .into_iter()
+            .map(|entry| doc(entry))
+            .collect();
+
         let git = self.repos().all().first().and_then(|found| {
             // A repo git cannot answer for is left out rather than failing the whole map.
             let changed = found.git().working_changes(&[]).ok()?.len();
@@ -161,6 +193,8 @@ impl Repo {
 
         Ok(ProjectMap {
             project: self.store.config.project.clone(),
+            product,
+            features,
             git,
             components,
             review,

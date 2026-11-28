@@ -239,6 +239,11 @@ impl Repo {
     pub fn create(&self, req: &NewItem, dry_run: bool) -> Result<Written, EngineError> {
         let ty = ItemType::from_name(&req.type_name)
             .ok_or_else(|| EngineError::Invalid(format!("unknown type `{}`; one of {TYPE_NAMES}", req.type_name)))?;
+        if ty == ItemType::Memory {
+            return Err(EngineError::Invalid(
+                "memories are written by stone remember, not stone new".into(),
+            ));
+        }
         if req.title.trim().is_empty() {
             return Err(EngineError::Invalid("a title is required; pass --title".into()));
         }

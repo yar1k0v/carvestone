@@ -1045,24 +1045,3 @@ pub fn blocks(body: &str) -> Vec<&str> {
 pub fn fence_lines(body: &str) -> Vec<bool> {
     scan(body).iter().map(|l| l.in_fence).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::blocks;
-
-    #[test]
-    fn blocks_table() {
-        let rows: [(&str, &[&str]); 5] = [
-            ("", &[]),
-            ("# T\n\npara\n", &["# T\n\n", "para\n"]),
-            ("a\nb\n\n\nc\n", &["a\nb\n\n\n", "c\n"]),
-            ("```\nx\n\ny\n```\n\nafter\n", &["```\nx\n\ny\n```\n\n", "after\n"]),
-            ("# T\r\n\r\np\r\n\r\nq\r\n", &["# T\r\n\r\n", "p\r\n\r\n", "q\r\n"]),
-        ];
-        for (body, want) in rows {
-            let got = blocks(body);
-            assert_eq!(got, want, "units of {body:?}");
-            assert_eq!(got.concat(), body, "join of {body:?}");
-        }
-    }
-}

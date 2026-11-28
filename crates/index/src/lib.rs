@@ -20,9 +20,9 @@ pub use rebuild::rebuild_count;
 
 /// The schema this build writes. Bump it when the tables change, or when the rows a file
 /// yields change (7: diagram links, 8: parse warnings, 9: setting and table links, 10: topic keys,
-/// setting values and Dart navigation helpers, 11: no framework links); the next open rebuilds
-/// the file.
-pub const SCHEMA_VERSION: i64 = 11;
+/// setting values and Dart navigation helpers, 11: no framework links, 12: porter stemming for
+/// sections and `sections.doc_level`); the next open rebuilds the file.
+pub const SCHEMA_VERSION: i64 = 12;
 
 #[derive(Debug, Error)]
 pub enum IndexError {

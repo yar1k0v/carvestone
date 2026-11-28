@@ -6,7 +6,9 @@
 //! once. A short query (up to `LONG_QUERY` content words) must match every word,
 //! falling back to any word when nothing does. A longer one matches any word,
 //! and a section's BM25 grows with the share of the words it covers (item
-//! title, heading and body). Every query then ranks docs, decisions and
+//! title, heading and body; word forms count). Sections match word forms (the index stems them)
+//! while symbols match names as written. A doc's `level` then ranks it on the ladder: business,
+//! product and feature docs first, then specs. Every query then ranks docs, decisions and
 //! architecture above plans and tasks (`PLAN_PRIOR` can lift plans and
 //! milestones, at 1.0 it does not), and deprecated, archived, superseded or done
 //! items lower. Identical sections (same item title and body) collapse to their
@@ -37,6 +39,10 @@ const COVERAGE_WEIGHT: f64 = 1.0;
 const TOP_PRIOR: f64 = 1.5;
 /// Plans and milestones.
 const PLAN_PRIOR: f64 = 1.0;
+/// Business, product and feature docs, on top of `TOP_PRIOR`.
+const LEVEL_PRIOR: f64 = 1.2;
+/// Spec docs, on top of `TOP_PRIOR`.
+const SPEC_PRIOR: f64 = 1.1;
 /// Deprecated, archived and superseded items, and done tasks.
 const STALE_FACTOR: f64 = 0.75;
 /// Symbols a long query shows, and how many sections come before them.
@@ -136,6 +142,8 @@ pub struct SearchResult {
 struct Candidate {
     hit: Hit,
     item_id: String,
+    section_id: i64,
+    doc_level: Option<String>,
     milestone: Option<String>,
     status: Option<String>,
     rank: f64,
@@ -174,8 +182,10 @@ pub fn search(repo: &Repo, q: &SearchQuery) -> Result<SearchResult, EngineError>
     let mut found = if long {
         let mut found = candidates(conn, &fts_or(&content), q)?;
         let n = content.len() as f64;
+        let rows = word_rows(conn, &content)?;
         for c in &mut found {
-            let share = (covered(&content, &[&c.item_title, &c.title, &c.text]).max(1) - 1) as f64 / (n - 1.0);
+            let covered = rows.iter().filter(|set| set.contains(&c.section_id)).count();
+            let share = (covered.max(1) - 1) as f64 / (n - 1.0);
             c.rank *= 1.0 + COVERAGE_WEIGHT * share;
         }
         found
@@ -202,7 +212,9 @@ pub fn search(repo: &Repo, q: &SearchQuery) -> Result<SearchResult, EngineError>
     // BM25 scores are negative, so a factor above 1 ranks a hit further ahead and
     // one below 1 further back.
     for c in &mut found {
-        c.rank *= type_prior(&c.hit.kind) * stale_factor(&c.hit.kind, c.status.as_deref());
+        c.rank *= type_prior(&c.hit.kind)
+            * level_prior(c.doc_level.as_deref())
+            * stale_factor(&c.hit.kind, c.status.as_deref());
         if linked.contains(&c.item_id) {
             c.rank *= FROM_BOOST;
         }
@@ -370,7 +382,7 @@ fn symbol_hits(
 
 /// The query words minus stopwords and repeats (case-insensitive, the first kept); all of
 /// `words` when nothing is left, so a query of only stopwords still searches.
-fn content_words(words: &[String]) -> Vec<String> {
+pub(crate) fn content_words(words: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     let content: Vec<String> = words
         .iter()
@@ -383,26 +395,26 @@ fn content_words(words: &[String]) -> Vec<String> {
     if content.is_empty() { words.to_vec() } else { content }
 }
 
-/// How many distinct content words occur as a whole word of any of `texts` (the item title,
-/// the heading and the body, as FTS matches them), ignoring case; the last word also counts
-/// as a prefix, as `fts_terms` matches it.
-fn covered(content: &[String], texts: &[&str]) -> usize {
-    let found: HashSet<String> = texts
-        .iter()
-        .flat_map(|t| words_of(t))
-        .map(|w| w.to_lowercase())
-        .collect();
-    let last = content.len().saturating_sub(1);
-    let mut counted = HashSet::new();
-    content
-        .iter()
-        .enumerate()
-        .filter(|(i, w)| {
-            let w = w.to_lowercase();
-            let hit = found.contains(&w) || (*i == last && found.iter().any(|f| f.starts_with(&w)));
-            hit && counted.insert(w)
-        })
-        .count()
+/// The section rows each content word matches, as the index matches it: stemmed, and the last
+/// word also as a prefix (`fts_terms`). A long query counts a section's covered words from these.
+fn word_rows(conn: &Connection, content: &[String]) -> Result<Vec<HashSet<i64>>, EngineError> {
+    let mut stmt = conn.prepare("SELECT rowid FROM fts WHERE fts MATCH ?1")?;
+    let mut sets = Vec::new();
+    for term in fts_terms(content) {
+        let rows = stmt.query_map(params![term], |row| row.get::<_, i64>(0))?;
+        sets.push(rows.collect::<Result<HashSet<i64>, _>>()?);
+    }
+    Ok(sets)
+}
+
+/// Ranking factor for a doc's level: the upper rungs of the ladder answer a question first, a
+/// spec a little less; design levels, no level and any other value do not move.
+fn level_prior(level: Option<&str>) -> f64 {
+    match level {
+        Some("business" | "product" | "feature") => LEVEL_PRIOR,
+        Some("spec") => SPEC_PRIOR,
+        _ => 1.0,
+    }
 }
 
 /// Ranking factor for an item type: architecture, docs and decisions answer more questions
@@ -425,7 +437,7 @@ fn stale_factor(kind: &str, status: Option<&str>) -> f64 {
 }
 
 /// Words the FTS table can match: the tokenizer keeps `-` and `_` inside words.
-fn words_of(text: &str) -> Vec<String> {
+pub(crate) fn words_of(text: &str) -> Vec<String> {
     text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
         .map(|w| w.trim_matches('-'))
         .filter(|w| w.chars().any(char::is_alphanumeric))
@@ -454,7 +466,7 @@ fn fts_or(words: &[String]) -> String {
 fn candidates(conn: &Connection, fts: &str, q: &SearchQuery) -> Result<Vec<Candidate>, EngineError> {
     let mut stmt = conn.prepare(
         "SELECT s.item_id, s.anchor, f.path, s.line_start, s.line_end, s.kind, s.milestone, s.title, s.text, \
-                bm25(fts, 10.0, 5.0, 1.0), s.status, fts.title \
+                bm25(fts, 10.0, 5.0, 1.0), s.status, fts.title, s.id, s.doc_level \
          FROM fts JOIN sections s ON s.id = fts.rowid JOIN files f ON f.id = s.file_id \
          WHERE fts MATCH ?1 AND (?2 IS NULL OR s.kind = ?2) AND (?3 IS NULL OR s.status = ?3) \
          ORDER BY 10 LIMIT ?4",
@@ -473,6 +485,8 @@ fn candidates(conn: &Connection, fts: &str, q: &SearchQuery) -> Result<Vec<Candi
                 exactness: None,
             },
             item_id,
+            section_id: row.get(12)?,
+            doc_level: row.get(13)?,
             milestone: row.get(6)?,
             status: row.get(10)?,
             rank: row.get(9)?,
@@ -537,69 +551,4 @@ fn component_items(conn: &Connection, component: &str) -> Result<HashSet<String>
     let mut stmt = conn.prepare("SELECT src_item FROM links WHERE kind = 'components' AND dst_item = ?1")?;
     let rows = stmt.query_map([component], |r| r.get::<_, String>(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn strings(words: &[&str]) -> Vec<String> {
-        words.iter().map(|w| w.to_string()).collect()
-    }
-
-    #[test]
-    fn helpers() {
-        assert!(STOPWORDS.windows(2).all(|w| w[0] < w[1]), "STOPWORDS is sorted");
-        assert!(
-            STOPWORDS.iter().all(|w| *w == w.to_lowercase()),
-            "STOPWORDS is lowercase"
-        );
-        assert!(STOPWORDS.binary_search(&"why").is_err() && STOPWORDS.binary_search(&"how").is_err());
-
-        let cases: [(&str, Vec<String>, Vec<String>); 3] = [
-            (
-                "stopwords and repeats go",
-                content_words(&words_of("What is the Installer and the installer")),
-                strings(&["Installer"]),
-            ),
-            (
-                "only stopwords stay",
-                content_words(&strings(&["the", "of"])),
-                strings(&["the", "of"]),
-            ),
-            (
-                "why and how stay",
-                content_words(&words_of("why and how")),
-                strings(&["why", "how"]),
-            ),
-        ];
-        for (what, got, want) in cases {
-            assert_eq!(got, want, "{what}");
-        }
-
-        let content = strings(&["cache", "cold", "warm"]);
-        let counts = [
-            (
-                "each word once",
-                covered(&content, &["Cache", "cache cache cold cold"]),
-                2,
-            ),
-            ("case ignored", covered(&content, &["", "CACHE COLD"]), 2),
-            ("last word as prefix", covered(&content, &["", "cache warming"]), 2),
-            (
-                "only the last word as prefix",
-                covered(&content, &["", "caches colder"]),
-                0,
-            ),
-            ("heading counts", covered(&content, &["Warm cache", "cold"]), 3),
-            (
-                "item title counts",
-                covered(&content, &["Warm", "Notes", "cache cold"]),
-                3,
-            ),
-        ];
-        for (what, got, want) in counts {
-            assert_eq!(got, want, "{what}");
-        }
-    }
 }

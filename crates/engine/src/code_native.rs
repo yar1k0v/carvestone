@@ -282,7 +282,7 @@ pub struct NativeReport {
 
 /// `program` as a file in one of the directories of `search`, trying the
 /// executable extensions on Windows.
-fn find_program(program: &str, search: &OsString) -> Option<PathBuf> {
+pub(crate) fn find_program(program: &str, search: &OsString) -> Option<PathBuf> {
     let extensions: Vec<String> = if cfg!(windows) {
         std::env::var("PATHEXT")
             .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())

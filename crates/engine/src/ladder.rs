@@ -82,6 +82,7 @@ pub fn rung_of(item: &Item) -> Option<RungKind> {
         ItemType::System | ItemType::Container | ItemType::Component => Some(RungKind::Arch),
         ItemType::Task | ItemType::Milestone => Some(RungKind::Work),
         ItemType::Reference => None,
+        ItemType::Memory => None,
     }
 }
 
@@ -170,10 +171,11 @@ pub fn up(repo: &Repo, id: &str) -> Result<Vec<Rung>, EngineError> {
     Ok(up_from(repo, &snapshot, entry))
 }
 
-/// The ladder above `entry`, which is not a rung itself. The walk follows `feature`, `plan` and
+/// The ladder above `entry`; `entry` itself is never one of the rungs returned. The walk follows `feature`, `plan` and
 /// `milestone` links always, and `links`, wikilinks and markdown links only to a business, product,
 /// feature or spec item that ranks above the item they leave. Then a missing product and a missing
-/// business rung are filled from the docs that point at what was found.
+/// business rung are filled from the docs that point at what was found or at `entry` itself, so a
+/// feature doc gets the product and business above it.
 pub fn up_from(repo: &Repo, snapshot: &Snapshot, entry: &Entry) -> Vec<Rung> {
     let context = LinkContext::new(&repo.store.config);
     let start = entry.item.as_ref().and_then(rung_of).unwrap_or(RungKind::Work);
@@ -197,6 +199,11 @@ pub fn up_from(repo: &Repo, snapshot: &Snapshot, entry: &Entry) -> Vec<Rung> {
         }
     }
 
+    // The fill sees the start item too; it is taken out again before the rungs are built.
+    let own = entry.item.as_ref().and_then(rung_of);
+    if let Some(kind) = own {
+        found.push((entry, kind));
+    }
     let has = |found: &[(&Entry, RungKind)], kind| found.iter().any(|(_, k)| *k == kind);
     if has(&found, RungKind::Feature) && !has(&found, RungKind::Product) {
         let pick = fill(&context, snapshot, &found, RungKind::Product, &[RungKind::Feature]);
@@ -212,6 +219,7 @@ pub fn up_from(repo: &Repo, snapshot: &Snapshot, entry: &Entry) -> Vec<Rung> {
         );
         found.extend(pick);
     }
+    found.retain(|(rung, _)| rung.id != entry.id);
 
     found.sort_by_key(|(_, kind)| *kind);
     found
@@ -269,33 +277,4 @@ pub fn lines(rungs: &[Rung]) -> Vec<String> {
         out.extend(rung.lines.iter().map(|line| format!("  {line}")));
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn owned(lines: &[&str]) -> Vec<String> {
-        lines.iter().map(|line| line.to_string()).collect()
-    }
-
-    #[test]
-    fn cap_points_to_the_rest_keeps_the_first_text_line_and_drops_a_lone_heading() {
-        // Short text stays whole and gets no pointer.
-        let short = owned(&["## Why", "Because."]);
-        assert_eq!(cap(short.clone(), "docs/a"), short);
-
-        // A first paragraph over the cap stays; the heading after it is dropped with the rest.
-        let long = "word ".repeat(4 * RUNG_TOKENS);
-        let cut = cap(owned(&["## Why", &long, "## Next", "More."]), "docs/a");
-        assert_eq!(
-            cut,
-            [owned(&["## Why", &long]), owned(&["(more: stone get docs/a)"])].concat()
-        );
-
-        // A heading that would end the kept lines is dropped before the pointer.
-        let fill = "x".repeat(4 * RUNG_TOKENS);
-        let cut = cap(owned(&["First.", "## Next", &fill]), "docs/a");
-        assert_eq!(cut, owned(&["First.", "(more: stone get docs/a)"]));
-    }
 }

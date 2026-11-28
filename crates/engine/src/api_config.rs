@@ -98,6 +98,8 @@ fn fields_of(repo: &Repo, ty: ItemType) -> Vec<FieldSpec> {
             spec("uses", "list"),
             spec("libraries", "list"),
         ]),
+        // Not offered as a new-item type: memories are written by `stone remember`.
+        ItemType::Memory => {}
     }
     out.extend([spec("tags", "list"), spec("links", "list"), spec("stale_after", "date")]);
     out

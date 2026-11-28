@@ -18,7 +18,7 @@ mod tools;
 pub use errors::McpError;
 
 /// What a client learns at initialize: the tools are reads, writes need the CLI.
-const INSTRUCTIONS: &str = "Read-only view of the stone store: search, get, list and code. \
+const INSTRUCTIONS: &str = "Read-only view of the stone store: search, get, list, code and context. \
 Changing the store (new, edit, link, task move) is done with the `stone` CLI.";
 
 /// The server: one open repo.

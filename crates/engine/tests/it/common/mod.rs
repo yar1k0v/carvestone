@@ -34,10 +34,6 @@ impl Tmp {
         fs::write(p, text).unwrap();
     }
 
-    pub fn remove(&self, rel: &str) {
-        fs::remove_file(self.0.join(rel)).unwrap();
-    }
-
     pub fn repo(&self) -> Repo {
         Repo::open(&self.0).unwrap().with_author("claude-code".to_string())
     }
@@ -75,9 +71,4 @@ pub fn copy_dir(from: &Path, to: &Path) {
             fs::copy(entry.path(), target).unwrap();
         }
     }
-}
-
-/// (path, line, rule) of each problem, in report order.
-pub fn summary(problems: &[Problem]) -> Vec<(String, usize, &'static str)> {
-    problems.iter().map(|p| (p.path.clone(), p.line, p.rule)).collect()
 }

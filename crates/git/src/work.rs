@@ -101,6 +101,17 @@ impl Git {
         self.run(&["config", key, value]).map(|_| ())
     }
 
+    /// The value of a key in git config; `None` when the key is not set.
+    pub fn get_config(&self, key: &str) -> Result<Option<String>, GitError> {
+        let args = ["config", "--get", key];
+        let out = self.exec(&args, None)?;
+        match out.code {
+            0 => Ok(Some(out.stdout.trim().to_string())),
+            1 => Ok(None),
+            _ => Err(crate::command_error(&args, &out)),
+        }
+    }
+
     /// The short name of the branch HEAD points at; `None` on a detached HEAD.
     pub fn branch(&self) -> Result<Option<String>, GitError> {
         let out = self.exec(&["symbolic-ref", "--short", "-q", "HEAD"], None)?;

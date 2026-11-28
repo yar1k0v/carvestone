@@ -1,8 +1,9 @@
 //! Atomic file replace and create.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use carvestone_core::{ItemId, STORE_FORMAT, eol, format_of};
@@ -14,6 +15,9 @@ use crate::store::{Store, StoreError};
 
 const RENAME_TRIES: u32 = 8;
 const RENAME_PAUSE: Duration = Duration::from_millis(15);
+
+/// Numbers the temp files of this process, so two threads writing one path never share a temp file.
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn io_err(path: &Path, source: std::io::Error) -> StoreError {
     StoreError::Io {
@@ -28,7 +32,8 @@ fn temp_path(path: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    path.with_file_name(format!(".{name}.tmp-{}", std::process::id()))
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(".{name}.tmp-{}-{seq}", std::process::id()))
 }
 
 /// Windows reports a target that an editor or scanner holds open as access denied (5),
@@ -74,6 +79,44 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), StoreError> {
     if result.is_err() {
         // The first error is the one worth reporting.
         let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Creates `path` holding `text` and never replaces a file that is there: the text goes to a fresh
+/// temp file that is hard-linked into place, which is atomic, so it needs no lock. Where the hard link
+/// fails for another reason (a file system without hard links), the file is created with
+/// `create_new` instead, which never replaces one either. `Exists` (with the path) when the name is
+/// taken. The temp file is always removed.
+pub fn write_new(path: &Path, text: &str) -> Result<(), StoreError> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| io_err(dir, e))?;
+    }
+    let temp = temp_path(path);
+    let result = write_temp(&temp, text).and_then(|()| match fs::hard_link(&temp, path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(StoreError::Exists(path.display().to_string())),
+        Err(_) => create_new(path, text),
+    });
+    let _ = fs::remove_file(&temp);
+    result
+}
+
+/// Creates `path` holding `text` only if no file is there; `Exists` when one is. A file this
+/// call created and could not fill is removed.
+fn create_new(path: &Path, text: &str) -> Result<(), StoreError> {
+    let mut file = match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(StoreError::Exists(path.display().to_string())),
+        Err(e) => return Err(io_err(path, e)),
+    };
+    let result = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| io_err(path, e));
+    if result.is_err() {
+        drop(file);
+        let _ = fs::remove_file(path);
     }
     result
 }
@@ -139,6 +182,18 @@ impl Store {
         }
         write_atomic(&path, text)?;
         self.raise_format(text)
+    }
+
+    /// Creates the file of an append-only item without the write lock: `write_new` never replaces a
+    /// file, so concurrent writers cannot overwrite each other. Only for items whose file is never
+    /// rewritten (memories). `Exists` (with the id) when the id is taken. It does not raise the store
+    /// format, which needs the lock.
+    pub fn append(&self, id: &ItemId, text: &str) -> Result<(), StoreError> {
+        self.check_format()?;
+        write_new(&self.layout.item_path(id), text).map_err(|e| match e {
+            StoreError::Exists(_) => StoreError::Exists(id.to_string()),
+            other => other,
+        })
     }
 
     /// Once an item needs store format 2 (a doc level or a `feature`), `stone/config.yml` says so,

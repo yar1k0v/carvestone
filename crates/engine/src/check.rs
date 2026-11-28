@@ -11,7 +11,7 @@ use crate::repo::{EngineError, Repo};
 use crate::resolve::Snapshot;
 use crate::timeline::Date;
 
-const TYPES: &str = "doc, plan, task, milestone, decision, reference, system, container, component";
+const TYPES: &str = "doc, plan, task, milestone, decision, reference, system, container, component, memory";
 
 /// How much a finding matters: an error fails `stone check`, a warning only with `--strict`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]

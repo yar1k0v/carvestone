@@ -6,7 +6,16 @@ use carvestone_store::Entry;
 use crate::repo::EngineError;
 
 /// The store folders an item id can start with.
-const FOLDERS: [&str; 7] = ["docs", "plans", "tasks", "milestones", "decisions", "refs", "arch"];
+const FOLDERS: [&str; 8] = [
+    "docs",
+    "plans",
+    "tasks",
+    "milestones",
+    "decisions",
+    "refs",
+    "arch",
+    "mem",
+];
 
 #[derive(Debug)]
 pub struct Snapshot {

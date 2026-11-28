@@ -18,14 +18,25 @@ pub const FILES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
 /// The command that adds or refreshes the block.
 pub const REFRESH: &str = "stone instructions --write";
 
-/// Question and the commands that answer it: the map, the brief, search, get and the writes. Other read commands stay out, and the guide test checks it.
+/// Question and the commands that answer it: context, the brief, search, get, code, memory and the writes (ADR-21). Other read commands stay out, and the guide test checks it.
 const TABLE: &[(&str, &str)] = &[
-    ("What the project holds and what is ready", "`stone map`"),
+    (
+        "Where a question or feature sits, top first",
+        "`stone context \"<question>\"`",
+    ),
     ("Everything one task needs to start", "`stone brief <task>`"),
     ("Find something by its words", "`stone search \"words\"`"),
     (
         "Read an item, or one section of it",
         "`stone get <id>`, `stone get <id>#<section>`",
+    ),
+    (
+        "Where a symbol is defined and used",
+        "`stone code find <name>`, `stone code uses <name>`",
+    ),
+    (
+        "Lessons from earlier sessions",
+        "`stone recall \"words\"`, `stone remember \"<lesson>\"`",
     ),
     (
         "Take a task, finish it",
@@ -61,7 +72,7 @@ pub fn block() -> String {
          This repository keeps its tasks, docs, decisions and architecture in `stone/` and answers questions about its code from an index. \
          Agents read and change all of it through the `stone` CLI. `stone instructions` prints the workflow; \
          `stone instructions plan`, `do`, `finish`, `design` and `debug` print one topic. \
-         At the start of a session, run `stone map`: it prints the components, the tasks in review and the next ready tasks.\n\n\
+         Start from a question with `stone context \"<question>\"`: it prints the route map, top first.\n\n\
          | Question | Command |\n|---|---|\n"
     );
     for (question, command) in TABLE {

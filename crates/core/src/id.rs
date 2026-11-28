@@ -24,6 +24,8 @@ pub enum ItemType {
     System,
     Container,
     Component,
+    /// One lesson in the shared memory store; written by `stone remember`, never rewritten.
+    Memory,
 }
 
 impl ItemType {
@@ -38,6 +40,7 @@ impl ItemType {
             ItemType::System => "system",
             ItemType::Container => "container",
             ItemType::Component => "component",
+            ItemType::Memory => "memory",
         }
     }
 
@@ -50,6 +53,7 @@ impl ItemType {
             ItemType::Decision => "decisions",
             ItemType::Reference => "refs",
             ItemType::System | ItemType::Container | ItemType::Component => "arch",
+            ItemType::Memory => "mem",
         }
     }
 
@@ -65,6 +69,7 @@ impl ItemType {
             "system" => Some(ItemType::System),
             "container" => Some(ItemType::Container),
             "component" => Some(ItemType::Component),
+            "memory" => Some(ItemType::Memory),
             _ => None,
         }
     }
@@ -128,7 +133,16 @@ pub struct IdScheme {
     pub task_prefix: String,
 }
 
-const FOLDERS: [&str; 7] = ["docs", "plans", "tasks", "milestones", "decisions", "refs", "arch"];
+const FOLDERS: [&str; 8] = [
+    "docs",
+    "plans",
+    "tasks",
+    "milestones",
+    "decisions",
+    "refs",
+    "arch",
+    "mem",
+];
 
 fn is_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())

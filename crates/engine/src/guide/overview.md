@@ -4,13 +4,15 @@ Stone keeps this repository's tasks, docs, decisions and architecture as markdow
 
 Ids: tasks use the project's prefix, milestones `M-n`, decisions `ADR-n`; docs, plans, references and architecture use paths (`docs/<slug>`, `plans/<slug>`, `refs/<slug>`, `arch/<path>`). `<id>#<section>` points at one heading.
 
-1. Start a session: `stone map` prints the components with their code and entry points, the tasks in review, the next ready tasks, milestone progress and git state.
-2. Start a task: `stone task move <id> in-progress` takes it, and `stone brief <id>` prints the task, its linked doc sections, its components with entry points, and finished tasks like it.
-3. Anything else: `stone search "words"`, then `stone brief <id>`, `stone get <id>` or `stone get <id>#<section>`.
+1. Start from the question: `stone context "<question or id>"` prints the route map top first (business case, product, feature, spec, architecture, decisions, open work, code) and the levels that are missing. Open a line with `stone get <id>` or `stone get <id>#<section>`.
+2. Start a task: `stone task move <id> in-progress` takes it, and `stone brief <id>` prints the task pack: the task, its linked sections, its components with entry points, and finished tasks like it.
+3. Look further: `stone search "words"` finds sections; `stone code find <name>`, `stone code uses <name>` and `stone code outline <file>` answer code questions before grep does.
 4. Record as you go: `stone edit <id> --section <name> --text "..."`, `--set key=value`, `--check-ac <n>`, `--note "<text>"`. `stone new <type> --title "..."` creates an item and `stone link <from> <to>` connects two. A fact belongs to the component or decision it is about, not to the task.
 5. Finish: write the outcome section, run `stone task move <id> done`, then `stone check` until it prints `no problems`.
 
 Fix-ups: `stone task remove`, `stone rename`, `stone delete` and `stone renumber` refuse a change that would break links, and say why.
 Writes are safe to repeat: a second run prints `no change`. Agents other than Claude Code set `STONE_AGENT=<name>`.
+Memory: `stone recall "words"` finds lessons earlier sessions left; `stone remember "<lesson>" --category <c>` keeps one; `stone session close --summary "..."` ends a session.
+Skills: `stone skills install` writes these steps as skills for Claude Code, Codex and other harnesses.
 Library docs are not in stone: use the Docs MCP tool `search_docs` with the version in a component's `libraries`.
-More: `stone instructions plan`, `stone instructions do`, `stone instructions finish`, `stone instructions design`, `stone instructions debug`. A project can replace any topic with a section of `docs/instructions` headed by the topic's name.
+More: `stone instructions <topic>` for plan, do, finish, design or debug. A project can replace any topic with a section of `docs/instructions` headed by the topic's name.

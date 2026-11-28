@@ -133,6 +133,21 @@ pub fn format_of(level: Option<&str>, has_feature: bool) -> u32 {
     if has_feature || new_level { 2 } else { 1 }
 }
 
+/// The `kind` values a memory may carry. `rule`: one sentence, shown first. `fact`: one claim in
+/// 1-3 sentences. `episode`: the summary of one session, never rewritten. `tombstone`: forgets the
+/// memory it supersedes.
+pub const MEMORY_KINDS: [&str; 4] = ["rule", "fact", "episode", "tombstone"];
+
+/// The `category` values a memory may carry.
+pub const MEMORY_CATEGORIES: [&str; 6] = [
+    "convention",
+    "gotcha",
+    "command",
+    "fix",
+    "preference",
+    "decision-candidate",
+];
+
 /// The `kind` values a system may carry: a person, or a system outside the product.
 pub const SYSTEM_KINDS: [&str; 2] = ["person", "external"];
 

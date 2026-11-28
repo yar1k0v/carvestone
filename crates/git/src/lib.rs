@@ -299,27 +299,3 @@ fn parse_version(text: &str) -> Option<(u32, u32)> {
     let mut parts = version.split('.');
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::is_not_a_repo;
-
-    #[test]
-    fn not_a_repo_wordings() {
-        let rows = [
-            (
-                "fatal: not a git repository (or any of the parent directories): .git",
-                true,
-            ),
-            ("fatal: cannot change to 'portal': No such file or directory", true),
-            (
-                "fatal: gitfile does not point to a valid repository: /tmp/x/portal/.git",
-                true,
-            ),
-            ("fatal: bad revision 'nope'", false),
-        ];
-        for (stderr, expected) in rows {
-            assert_eq!(is_not_a_repo(stderr), expected, "{stderr}");
-        }
-    }
-}

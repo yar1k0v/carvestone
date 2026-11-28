@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use lean::Detail;
 
 use carvestone_engine::agent_block::{self, AgentBlock};
+use carvestone_engine::answer;
 use carvestone_engine::arch_c4 as c4;
 use carvestone_engine::brief;
 use carvestone_engine::changed_files::changed_files_block;
@@ -21,23 +22,30 @@ use carvestone_engine::code_entries::{self, Entries};
 use carvestone_engine::code_graph::{self, Explain, Impact, PathResult};
 use carvestone_engine::code_native::{self, IndexerRun, LangSetup, NativeQuery, NativeReport, NativeStep};
 use carvestone_engine::commit_msg::{self, HookState, UninstallState};
+use carvestone_engine::context;
 use carvestone_engine::create::{Initialised, NewItem, StoneRepo, Written, init_with, install_merge_driver};
 use carvestone_engine::design;
 use carvestone_engine::edit::Edit;
 use carvestone_engine::fields::SetValue;
 use carvestone_engine::guide::{Topic, guide_text, unknown_topic};
 use carvestone_engine::history::{self, HistoryOpts};
+use carvestone_engine::memory::{self, NewMemory};
+use carvestone_engine::memory_recall::{self, Recall, RecallQuery, Recalled};
 use carvestone_engine::merge;
 use carvestone_engine::precedents::{self, Lookup, Precedents};
 use carvestone_engine::project_map::ProjectMap;
+use carvestone_engine::project_tree::render_tree;
 use carvestone_engine::query::{Backlink, GetResult, ListFilter, ListRow, libraries_note};
 use carvestone_engine::remove::Removed;
 use carvestone_engine::rename::Renamed;
 use carvestone_engine::renumber::Renumbered;
 use carvestone_engine::scan::{ScanOpts, ScanReport, ScanState, scan};
 use carvestone_engine::search::{SearchQuery, SearchResult, search};
+use carvestone_engine::self_install::{self, Placed, Repointed};
 use carvestone_engine::service_map::{LibraryCode, ServiceCode};
+use carvestone_engine::session;
 use carvestone_engine::session_hook;
+use carvestone_engine::skills::{self, SkillFile};
 use carvestone_engine::tiers::{self, Part};
 use carvestone_engine::timeline::{self, Date, Event, EventKind, TimelineOpts, parse_date};
 use carvestone_engine::why::{self, Why};
@@ -49,7 +57,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 #[command(
     name = "stone",
     version = concat!(env!("CARGO_PKG_VERSION"), env!("STONE_BUILD")),
-    about = "Planning and knowledge store for humans and AI agents"
+    about = "Planning and knowledge store for humans and AI agents",
+    after_help = "For agents: context, brief, get, search and code to read; new, edit and link to write; remember, recall and session for memory; skills install for harness skills. The other commands are for people."
 )]
 struct Cli {
     /// Repository root (default: STONE_ROOT, else discovered from the current directory).
@@ -96,6 +105,14 @@ enum Command {
         #[arg(long)]
         budget: Option<usize>,
     },
+    /// A question or an item id walked top-down: business, product, feature, spec, architecture, decisions, work and code, with what is missing and the next commands.
+    Context {
+        /// A plain question, or a doc, plan, task, decision or architecture id to start from.
+        question: String,
+        /// About this many tokens: 500, 2000 or 8000 tiers; default STONE_BUDGET, else 1000.
+        #[arg(long)]
+        budget: Option<usize>,
+    },
     /// List items.
     List(ListArgs),
     /// Find sections by words: `<id>#<anchor>  L<lines>  <type>  <snippet>` per hit.
@@ -105,12 +122,15 @@ enum Command {
         #[command(subcommand)]
         command: CodeCommand,
     },
-    /// The project at the start of a session: components with code and entry points, tasks in review, the next ready tasks, milestone progress and git state.
+    /// The project at the start of a session: components with code and entry points, tasks in review, the next ready tasks, milestone progress and git state; --tree prints the whole project as one tree, top first.
     Map {
-        /// Cut the map to about this many tokens; only the component lines shrink.
+        /// Cut the map to about this many tokens; only the component lines shrink (with --tree, the deepest lines go first).
         #[arg(long)]
         budget: Option<usize>,
-        /// Add the Claude Code SessionStart hook that prints this map to .claude/settings.json.
+        /// Print the project as one tree, top first: business, product and feature docs with their components and open work, then the parts no doc claims.
+        #[arg(long, conflicts_with = "install_hook")]
+        tree: bool,
+        /// Add the opt-in Claude Code SessionStart hook (`stone hook claude-code session-start`: the map and memory rules) to .claude/settings.json.
         #[arg(long)]
         install_hook: bool,
     },
@@ -233,7 +253,7 @@ enum Command {
         /// Add the stone block to CLAUDE.md or AGENTS.md without asking (otherwise init asks on a terminal).
         #[arg(long)]
         agent_block: bool,
-        /// Add the Claude Code SessionStart hook that prints `stone map`, without asking (otherwise init asks on a terminal).
+        /// Add the opt-in Claude Code SessionStart hook that prints the map and memory rules, without asking (otherwise init asks on a terminal).
         #[arg(long)]
         session_hook: bool,
     },
@@ -300,7 +320,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Serve the read-only MCP tools (search, get, list, code) on stdin and stdout, for clients that cannot run a shell.
+    /// Serve the read-only MCP tools (search, get, list, code, context) on stdin and stdout, for clients that cannot run a shell.
     Mcp,
     /// Serve the local web site and its JSON API.
     Serve {
@@ -330,6 +350,160 @@ enum Command {
         #[arg(long)]
         budget: Option<usize>,
     },
+    /// Write a lesson into the shared memory store; first shows the closest memories and writes only with --new or --update.
+    Remember {
+        /// The lesson; its first line is the title.
+        text: String,
+        #[arg(long, default_value = "fact", value_parser = ["fact", "rule"])]
+        kind: String,
+        /// convention, gotcha, command, fix, preference or decision-candidate.
+        #[arg(long)]
+        category: Option<String>,
+        /// What it is about: an id, a path or a symbol; repeat for more. Inside a project it gets `<project>:` in front.
+        #[arg(long)]
+        about: Vec<String>,
+        /// Words to find it by, comma-separated.
+        #[arg(long, value_delimiter = ',')]
+        keys: Vec<String>,
+        /// personal, team or project:<name>; default: the current project.
+        #[arg(long)]
+        scope: Option<String>,
+        /// Write it although close memories exist.
+        #[arg(long, conflicts_with = "update")]
+        new: bool,
+        /// Write it as the replacement of this memory.
+        #[arg(long, value_name = "ID")]
+        update: Option<String>,
+    },
+    /// Memories that match the words, oldest first; this project before team and personal.
+    Recall {
+        #[arg(required = true)]
+        query: Vec<String>,
+        /// Only this scope: personal, team or project:<name>.
+        #[arg(long)]
+        scope: Option<String>,
+        /// Every project's memories too.
+        #[arg(long)]
+        all: bool,
+        /// Only memories valid from this day on (YYYY-MM-DD).
+        #[arg(long)]
+        since: Option<String>,
+        /// Only memories valid until this day (YYYY-MM-DD).
+        #[arg(long)]
+        until: Option<String>,
+        /// How many to show (default 5, at most 15).
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+        /// Cut the answer to about this many tokens; one memory always shows.
+        #[arg(long)]
+        budget: Option<usize>,
+    },
+    /// Forget a memory: writes a tombstone; the memory's file stays.
+    Forget { id: String },
+    /// Session summaries in the shared memory store.
+    Session {
+        #[command(subcommand)]
+        command: SessionCommand,
+    },
+    /// Install this stone on PATH, copy it into the repo, or show which stone runs.
+    #[command(name = "self")]
+    SelfCmd {
+        #[command(subcommand)]
+        command: SelfCommand,
+    },
+    /// Write the stone skills (SKILL.md) for agent harnesses, or list where they are.
+    Skills {
+        #[command(subcommand)]
+        command: SkillsCommand,
+    },
+    /// Answer an optional harness hook: `stone hook <harness> <event>` reads the hook JSON on stdin and prints context, or nothing; it never blocks.
+    Hook {
+        #[command(subcommand)]
+        command: HookCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum HookCommand {
+    /// Print the hooks to paste into a harness's settings (claude-code or codex); stone never edits them (ADR-22).
+    Install {
+        /// claude-code or codex.
+        harness: String,
+        /// Print the hooks; stone writes nothing, so this is required.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    // `<harness> <event>`: answer the hook JSON on stdin.
+    #[command(external_subcommand)]
+    Run(Vec<String>),
+}
+
+#[derive(Subcommand)]
+enum SessionCommand {
+    /// Write the summary of this session into the shared memory store; it is never rewritten.
+    Close {
+        #[arg(long)]
+        summary: String,
+        #[arg(long)]
+        decisions: Option<String>,
+        #[arg(long)]
+        notes: Option<String>,
+        /// Open questions.
+        #[arg(long)]
+        open: Option<String>,
+        /// The harness, such as codex or pi; default: STONE_AGENT, else claude-code under Claude Code.
+        #[arg(long)]
+        harness: Option<String>,
+    },
+    /// List session summaries, newest first.
+    List {
+        /// Only sessions from this day on (YYYY-MM-DD).
+        #[arg(long)]
+        since: Option<String>,
+        /// The project; default: the current one.
+        #[arg(long)]
+        project: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SelfCommand {
+    /// Copy this stone to a bin folder on PATH (default ~/.local/bin, or STONE_BIN_DIR).
+    Install {
+        /// One stone for every project of this user.
+        #[arg(long, required = true)]
+        global: bool,
+        /// The bin folder to copy into.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Copy this stone into the store root and gitignore it.
+    Vendor,
+    /// Show the stone on PATH, the copy in the repo and the one that runs; writes nothing.
+    Where,
+}
+
+#[derive(Subcommand)]
+enum SkillsCommand {
+    /// Write the skills into the skill folder of each harness; a file stone did not write is skipped.
+    Install {
+        /// Harnesses, comma-separated: all, claude, codex, pi, opencode, gemini, cursor or antigravity.
+        #[arg(
+            long,
+            value_delimiter = ',',
+            default_value = "all",
+            value_parser = clap::builder::PossibleValuesParser::new(skills::HARNESS_NAMES.iter().copied())
+        )]
+        harness: Vec<String>,
+        /// Write into the user's skill folders under the home folder instead of the project's.
+        #[arg(long)]
+        user: bool,
+        /// Say what would be written and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// List the stone skill files found and whether they match this stone.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -930,6 +1104,11 @@ fn stone_root_env() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// `STONE_BUDGET` as a token count; none when it is unset or not a number.
+fn stone_budget_env() -> Option<usize> {
+    std::env::var("STONE_BUDGET").ok().and_then(|v| v.trim().parse().ok())
+}
+
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     // `--root` wins over `STONE_ROOT`; either one is an explicit root, so neither walks up to a parent store.
     let root = cli.root.clone().or_else(stone_root_env);
@@ -944,7 +1123,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         // The guide needs no store, so it prints even before `stone init`.
-        print!("{}", lean::fit_lines(*budget, &instructions(topic.as_deref(), &start)?));
+        print!(
+            "{}",
+            with_newline(lean::fit_lines(*budget, &instructions(topic.as_deref(), &start)?))
+        );
+        println!("invocation: {}", invocation_here(root.as_deref(), &start));
         return Ok(ExitCode::SUCCESS);
     }
     if let Command::CommitMsg { check: Some(file), .. } = &cli.command {
@@ -971,10 +1154,25 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         anyhow::bail!("{path}: {} conflicts", merged.conflicts);
     }
+    if let Command::Hook { command } = &cli.command {
+        // A hook runs inside the harness: it opens what it can and never fails the session.
+        return run_hook(command, root.as_deref(), cli.json);
+    }
     let start = match &root {
         Some(root) => root.clone(),
         None => std::env::current_dir()?,
     };
+    if let Command::SelfCmd { command } = &cli.command {
+        // Installing or locating stone works outside a project too.
+        return run_self(command, root.as_deref(), &start, cli.json);
+    }
+    if matches!(
+        cli.command,
+        Command::Remember { .. } | Command::Recall { .. } | Command::Forget { .. }
+    ) {
+        // The memory store is per machine, so these work outside a project too.
+        return run_memory(cli.command, root.as_deref(), &start, cli.json);
+    }
     if let Command::Init {
         prefix,
         require_plan,
@@ -1037,6 +1235,14 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 print!("{}", tiers::fit(&found.parts, budget).text);
             }
         }
+        Command::Context { question, budget } => {
+            let found = context::context(&repo, &question)?;
+            if cli.json {
+                print!("{}", pretty(&found)?);
+            } else {
+                print!("{}", answer::render(&found, budget.or_else(stone_budget_env)));
+            }
+        }
         Command::List(args) => {
             let filter = ListFilter {
                 item_type: args.item_type,
@@ -1086,9 +1292,20 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
         Command::Code { command } => print!("{}", run_code(&repo, &command, cli.json)?),
-        Command::Map { budget, install_hook } => {
+        Command::Map {
+            budget,
+            tree,
+            install_hook,
+        } => {
             if install_hook {
                 print!("{}", run_map_hook(&repo, cli.json)?);
+            } else if tree {
+                let tree = repo.project_tree()?;
+                if cli.json {
+                    print!("{}", pretty(&tree)?);
+                } else {
+                    print!("{}", render_tree(&tree, budget.unwrap_or(MAP_CAP)));
+                }
             } else {
                 print!("{}", render_project_map(&repo.project_map()?, cli.json, budget)?);
             }
@@ -1391,13 +1608,277 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let text = render_timeline(&events, more, cli.json)?;
             print!("{}", lean::fit_lines(if cli.json { None } else { budget }, &text));
         }
-        Command::Init { .. } | Command::Instructions { .. } | Command::MergeFile { .. } => {}
+        Command::Session {
+            command:
+                SessionCommand::Close {
+                    summary,
+                    decisions,
+                    notes,
+                    open,
+                    harness,
+                },
+        } => {
+            let bank = memory::open()?;
+            let harness = session::harness(harness.as_deref(), |key| std::env::var(key).ok())?;
+            let close = session::Close {
+                summary,
+                decisions,
+                notes,
+                open,
+                harness,
+            };
+            let id = session::close(&repo, &bank, &close)?;
+            print!(
+                "{}",
+                plain_or_json(id.as_str(), cli.json, serde_json::json!({ "id": id }))?
+            );
+        }
+        Command::Session {
+            command: SessionCommand::List { since, project },
+        } => {
+            let bank = memory::open()?;
+            let project = project.unwrap_or_else(|| repo.store.config.project.clone());
+            let episodes = session::list(&bank, Some(project.as_str()), since.as_deref())?;
+            if cli.json {
+                print!("{}", pretty(&episodes)?);
+            } else if episodes.is_empty() {
+                println!("no sessions");
+            } else {
+                for e in &episodes {
+                    println!(
+                        "{}  {}  {}  {}  {}",
+                        e.id,
+                        e.created.get(..10).unwrap_or(e.created.as_str()),
+                        e.harness.as_deref().unwrap_or("unknown"),
+                        e.branch.as_deref().unwrap_or("-"),
+                        e.title
+                    );
+                }
+            }
+        }
+        Command::Init { .. } | Command::Instructions { .. } | Command::MergeFile { .. } | Command::Hook { .. } => {}
+        Command::Skills { command } => {
+            let home = home_dir();
+            let invocation = invocation_of(Some(&repo.store.layout.root));
+            let text = match command {
+                SkillsCommand::Install { harness, user, dry_run } => {
+                    let done = repo.install_skills(&harness, user, home.as_deref(), &invocation, dry_run)?;
+                    render_skills_install(&done, &invocation, dry_run, cli.json)?
+                }
+                SkillsCommand::List => {
+                    let found = skills::list_skills(&repo.store.layout.root, home.as_deref(), &invocation);
+                    render_skills_list(&found, cli.json)?
+                }
+            };
+            print!("{text}");
+        }
+        Command::SelfCmd { .. } => {}
+        Command::Remember { .. } | Command::Recall { .. } | Command::Forget { .. } => {}
     }
     Ok(ExitCode::SUCCESS)
 }
 
+/// `remember`, `recall` and `forget` over the shared memory store; the project, when there is
+/// one, gives the default scope and ranks first.
+fn run_memory(
+    command: Command,
+    root: Option<&std::path::Path>,
+    start: &std::path::Path,
+    json: bool,
+) -> anyhow::Result<ExitCode> {
+    let project = open_repo(root, start)
+        .ok()
+        .map(|repo| repo.store.config.project.clone())
+        .filter(|p| !p.is_empty());
+    let bank = memory::open()?;
+    match command {
+        Command::Remember {
+            text,
+            kind,
+            category,
+            about,
+            keys,
+            scope,
+            new,
+            update,
+        } => {
+            let scope = match (scope, &project) {
+                (Some(scope), _) => scope,
+                (None, Some(p)) => memory::project_scope(p),
+                (None, None) => anyhow::bail!("outside a project; pass --scope team, personal or project:<name>"),
+            };
+            let about = about
+                .into_iter()
+                .map(|a| match &project {
+                    Some(p) if !a.contains(':') => format!("{p}:{a}"),
+                    _ => a,
+                })
+                .collect();
+            let entry = NewMemory {
+                title: memory_recall::title_of(&text),
+                kind,
+                scope,
+                category,
+                about,
+                keys,
+                supersedes: update.clone(),
+                body: text,
+                ..Default::default()
+            };
+            memory::validate(&entry)?;
+            if !new && update.is_none() {
+                let close = memory_recall::similar(&bank, &entry, 3)?;
+                if !close.is_empty() {
+                    if json {
+                        print!("{}", pretty(&serde_json::json!({ "similar": close }))?);
+                    } else {
+                        let mut lines = vec!["close memories, nothing written:".to_string()];
+                        lines.extend(
+                            close
+                                .into_iter()
+                                .map(|memory| memory_recall::lines(&Recalled { memory, replaced: None })),
+                        );
+                        lines.push("write it anyway with --new, or replace one with --update <id>".to_string());
+                        print!("{}", with_newline(lines.join("\n")));
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
+            }
+            let id = memory::write(&bank, &entry)?;
+            print!(
+                "{}",
+                plain_or_json(&format!("remembered {id}"), json, serde_json::json!({ "id": id }))?
+            );
+        }
+        Command::Recall {
+            query,
+            scope,
+            all,
+            since,
+            until,
+            limit,
+            budget,
+        } => {
+            let found = memory_recall::recall(
+                &bank,
+                &RecallQuery {
+                    text: query.join(" "),
+                    scope,
+                    project,
+                    all,
+                    since,
+                    until,
+                    limit,
+                    budget,
+                },
+            )?;
+            print!("{}", render_recall(&found, json)?);
+        }
+        Command::Forget { id } => {
+            let tombstone = memory::forget(&bank, &id)?;
+            print!(
+                "{}",
+                plain_or_json(
+                    &format!("forgot {id} (tombstone {tombstone})"),
+                    json,
+                    serde_json::json!({ "id": id, "tombstone": tombstone })
+                )?
+            );
+        }
+        _ => {}
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn render_recall(found: &Recall, json: bool) -> anyhow::Result<String> {
+    if json {
+        return pretty(found);
+    }
+    if found.shown.is_empty() {
+        return Ok(format!("no memories match \"{}\"\n", found.query));
+    }
+    let mut lines = vec![format!(
+        "# recall \"{}\": {} of {} memories",
+        found.query,
+        found.shown.len(),
+        found.matched
+    )];
+    lines.extend(found.shown.iter().map(memory_recall::lines));
+    Ok(with_newline(lines.join("\n")))
+}
+
+/// `stone hook`: answers a harness hook from stdin, or prints the hooks to paste for one.
+fn run_hook(command: &HookCommand, root: Option<&std::path::Path>, json: bool) -> anyhow::Result<ExitCode> {
+    match command {
+        HookCommand::Install { harness, dry_run } => {
+            let Some(found) = session_hook::Harness::parse(harness) else {
+                anyhow::bail!("no hooks for {harness}: stone has hooks for claude-code and codex");
+            };
+            let start = match root {
+                Some(root) => root.to_path_buf(),
+                None => std::env::current_dir()?,
+            };
+            let program = invocation_here(root, &start);
+            let (file, hooks) = session_hook::snippet(found, &program);
+            if !*dry_run {
+                anyhow::bail!(
+                    "stone never edits harness settings (ADR-22); run `{program} hook install {harness} --dry-run` and paste what it prints into {file}"
+                );
+            }
+            if json {
+                print!("{}", pretty(&serde_json::json!({ "file": file, "hooks": hooks }))?);
+            } else {
+                println!("add this to {file}; stone hook install does not edit it:");
+                print!("{}", pretty(&hooks)?);
+            }
+        }
+        HookCommand::Run(args) => {
+            if let [harness, event, ..] = args.as_slice()
+                && let Some(line) = hook_answer(harness, event, root)
+            {
+                println!("{line}");
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The one line a hook prints, or none: a terminal on stdin, unreadable input, invalid JSON, an
+/// unknown harness or event, or nothing to say. The memory store is opened only when it exists, so a
+/// hook never creates it.
+fn hook_answer(harness: &str, event: &str, root: Option<&std::path::Path>) -> Option<String> {
+    let mut stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return None;
+    }
+    let mut text = String::new();
+    stdin.read_to_string(&mut text).ok()?;
+    let payload: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let start = root
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| {
+            payload
+                .get("cwd")
+                .and_then(serde_json::Value::as_str)
+                .map(PathBuf::from)
+        })
+        .or_else(|| std::env::current_dir().ok())?;
+    let project = Repo::open(&start).ok();
+    let bank = memory::root(|key| std::env::var_os(key))
+        .ok()
+        .filter(|dir| dir.join("stone").join("config.yml").is_file())
+        .and_then(|dir| memory::open_at(&dir).ok());
+    let program = invocation_of(project.as_ref().map(|repo| repo.store.layout.root.as_path()));
+    let cx = session_hook::HookContext {
+        project: project.as_ref(),
+        bank: bank.as_ref(),
+        program: &program,
+    };
+    session_hook::respond(harness, event, &payload, &cx)
+}
+
 fn run_map_hook(repo: &Repo, json: bool) -> anyhow::Result<String> {
-    let done = repo.write_session_hook()?;
+    let done = repo.write_session_hook(&invocation_of(Some(&repo.store.layout.root)))?;
     if json {
         let value = serde_json::json!({ "file": done.file, "changed": done.changed });
         return Ok(format!("{}\n", serde_json::to_string_pretty(&value)?));
@@ -1521,6 +2002,184 @@ fn instructions(topic: Option<&str>, start: &std::path::Path) -> anyhow::Result<
         Some(name) => Topic::from_name(name).ok_or_else(|| anyhow::anyhow!("{}", unknown_topic(name)))?,
     };
     Ok(guide_text(start, topic))
+}
+
+/// The home folder: `HOME`, else `USERPROFILE`.
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
+/// How an agent calls the running stone, judged against the store at `root` when there is one.
+fn invocation_of(root: Option<&std::path::Path>) -> String {
+    match std::env::current_exe() {
+        Ok(exe) => self_install::invocation_form(root, &exe, std::env::var_os("PATH").as_ref()),
+        Err(_) => "stone".to_string(),
+    }
+}
+
+/// `invocation_of` the store found from `start`, or of no store.
+fn invocation_here(cli_root: Option<&std::path::Path>, start: &std::path::Path) -> String {
+    let root = open_repo(cli_root, start).ok().map(|repo| repo.store.layout.root);
+    invocation_of(root.as_deref())
+}
+
+/// `stone self`: needs no store, except `vendor`; a store found is re-pointed at the new copy.
+fn run_self(
+    command: &SelfCommand,
+    cli_root: Option<&std::path::Path>,
+    start: &std::path::Path,
+    json: bool,
+) -> anyhow::Result<ExitCode> {
+    let exe = std::env::current_exe()?;
+    let path_var = std::env::var_os("PATH");
+    let text = match command {
+        SelfCommand::Where => {
+            let root = open_repo(cli_root, start).ok().map(|repo| repo.store.layout.root);
+            let version = concat!(env!("CARGO_PKG_VERSION"), env!("STONE_BUILD"));
+            let found = self_install::where_report(root.as_deref(), &exe, version, path_var.as_ref());
+            render_where(&found, json)?
+        }
+        SelfCommand::Install { global, dir } => {
+            if !*global {
+                anyhow::bail!("name the install mode with --global");
+            }
+            let repo = open_repo(cli_root, start).ok();
+            let env_dir = std::env::var_os("STONE_BIN_DIR");
+            let dir = self_install::bin_dir(dir.as_deref(), env_dir.as_ref(), home_dir().as_deref())?;
+            let placed = self_install::place_copy(&exe, &dir)?;
+            let repointed = match &repo {
+                Some(repo) => repo.repoint(&placed.target, false)?,
+                None => Vec::new(),
+            };
+            let on_path = path_var.as_ref().is_some_and(|p| self_install::dir_on_path(&dir, p));
+            let root = repo.as_ref().map(|r| r.store.layout.root.as_path());
+            let invocation = self_install::invocation_form(root, &placed.target, path_var.as_ref());
+            render_self(
+                &placed,
+                &[],
+                &repointed,
+                (!on_path).then_some(dir.as_path()),
+                &invocation,
+                json,
+            )?
+        }
+        SelfCommand::Vendor => {
+            let repo = open_repo(cli_root, start)?;
+            let (placed, added) = repo.vendor(&exe)?;
+            let repointed = repo.repoint(&placed.target, true)?;
+            let invocation =
+                self_install::invocation_form(Some(&repo.store.layout.root), &placed.target, path_var.as_ref());
+            render_self(&placed, &added, &repointed, None, &invocation, json)?
+        }
+    };
+    print!("{text}");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn render_self(
+    placed: &Placed,
+    ignored: &[String],
+    repointed: &[Repointed],
+    not_on_path: Option<&std::path::Path>,
+    invocation: &str,
+    json: bool,
+) -> anyhow::Result<String> {
+    if json {
+        return pretty(&serde_json::json!({
+            "placed": placed,
+            "gitignore_added": ignored,
+            "repointed": repointed,
+            "invocation": invocation,
+        }));
+    }
+    let done = if placed.copied {
+        "installed"
+    } else {
+        "already installed"
+    };
+    let mut out = format!("{done}: {}\n", self_install::slashes(&placed.target));
+    for old in &placed.set_aside {
+        out.push_str(&format!("set aside: {}\n", self_install::slashes(old)));
+    }
+    if let Some(dir) = not_on_path {
+        out.push_str(&format!(
+            "{} is not on PATH; add it with:\n",
+            self_install::slashes(dir)
+        ));
+        if cfg!(windows) {
+            out.push_str(&format!(
+                "[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';{}', 'User')\n",
+                dir.display()
+            ));
+        } else {
+            out.push_str(&format!("export PATH=\"{}:$PATH\"\n", dir.display()));
+        }
+    }
+    if !ignored.is_empty() {
+        out.push_str(&format!("added to .gitignore: {}\n", ignored.join(", ")));
+    }
+    for r in repointed {
+        match r.state {
+            "changed" => out.push_str(&format!("{} {}: {}\n", r.what, r.place, r.detail)),
+            "skipped" => out.push_str(&format!("{} {}: skipped, {}\n", r.what, r.place, r.detail)),
+            _ => out.push_str(&format!("{} {}: unchanged\n", r.what, r.place)),
+        }
+    }
+    out.push_str(&format!("invocation: {invocation}\n"));
+    Ok(out)
+}
+
+fn render_where(found: &self_install::Where, json: bool) -> anyhow::Result<String> {
+    if json {
+        return pretty(found);
+    }
+    let shown = |copy: Option<&self_install::StoneCopy>| match copy {
+        Some(c) => format!("{}  {}", c.path, c.version.as_deref().unwrap_or("version unknown")),
+        None => "none".to_string(),
+    };
+    Ok(format!(
+        "on PATH:  {}\nvendored: {}\nthis run: {}  ({})\ninvocation: {}\n",
+        shown(found.on_path.as_ref()),
+        shown(found.vendored.as_ref()),
+        shown(Some(&found.current)),
+        found.current_is,
+        found.invocation
+    ))
+}
+
+fn render_skills_install(done: &[SkillFile], invocation: &str, dry_run: bool, json: bool) -> anyhow::Result<String> {
+    if json {
+        return pretty(&done);
+    }
+    let mut out = String::new();
+    for f in done {
+        match f.state {
+            "written" => {
+                let verb = if dry_run { "would write" } else { "wrote" };
+                out.push_str(&format!("{verb} {}\n", f.path));
+            }
+            "skipped" => out.push_str(&format!("skipped {} (not written by stone)\n", f.path)),
+            _ => {}
+        }
+    }
+    if out.is_empty() {
+        return Ok("no change\n".to_string());
+    }
+    out.push_str(&format!("invocation: {invocation}\n"));
+    Ok(out)
+}
+
+fn render_skills_list(found: &[SkillFile], json: bool) -> anyhow::Result<String> {
+    if json {
+        return pretty(&found);
+    }
+    if found.is_empty() {
+        return Ok("no stone skills installed\n".to_string());
+    }
+    Ok(found.iter().map(|f| format!("{}  {}\n", f.path, f.state)).collect())
 }
 
 fn with_newline(mut text: String) -> String {
@@ -1728,7 +2387,14 @@ fn render_project_map(map: &ProjectMap, json: bool, budget: Option<usize>) -> an
     }
     let lines = map.components.len();
     Ok(lean::fit(Some(budget.unwrap_or(MAP_CAP)), lines, |kept| {
-        let mut out = map.project.clone();
+        let mut out = String::new();
+        if let Some(product) = &map.product {
+            match product.description.as_deref().filter(|text| !text.is_empty()) {
+                Some(text) => out.push_str(&format!("{}: {text}  {}\n", product.title, product.id)),
+                None => out.push_str(&format!("{}  {}\n", product.title, product.id)),
+            }
+        }
+        out.push_str(&map.project);
         if let Some(git) = &map.git {
             match git.branch.as_deref() {
                 Some(branch) => out.push_str(&format!("  branch {branch}, {} changed files", git.changed)),
@@ -1736,6 +2402,17 @@ fn render_project_map(map: &ProjectMap, json: bool, budget: Option<usize>) -> an
             }
         }
         out.push('\n');
+        if !map.features.is_empty() {
+            let named: Vec<String> = map
+                .features
+                .iter()
+                .map(|doc| match doc.status.as_deref() {
+                    Some(status) => format!("{} {status}", doc.id),
+                    None => doc.id.clone(),
+                })
+                .collect();
+            out.push_str(&format!("Features: {}\n", named.join(", ")));
+        }
         if map.components.is_empty() {
             out.push_str("Components: none; `stone instructions design` shows how to describe them\n");
         } else {
@@ -2492,13 +3169,14 @@ enum HookOffer {
 fn offer_session_hook(root: &std::path::Path, yes: bool, json: bool) -> anyhow::Result<HookOffer> {
     let root = std::path::absolute(root)?;
     let prompt = format!(
-        "Add a Claude Code SessionStart hook to {} so each session starts with `stone map`? [y/N] ",
+        "Add a Claude Code SessionStart hook to {} so each session starts with the map and memory rules (`stone hook claude-code session-start`)? [y/N] ",
         session_hook::SETTINGS
     );
     if !agreed(yes, json, &prompt)? {
         return Ok(HookOffer::Declined);
     }
-    Repo::open(&root)?.write_session_hook()?;
+    let repo = Repo::open(&root)?;
+    repo.write_session_hook(&invocation_of(Some(&repo.store.layout.root)))?;
     Ok(HookOffer::Added)
 }
 
@@ -2587,7 +3265,7 @@ fn render_init(done: &Initialised, block: &BlockOffer, hook: &HookOffer, json: b
     match hook {
         HookOffer::Added => out.push_str(&format!("session hook added to {}\n", session_hook::SETTINGS)),
         HookOffer::Declined => out.push_str(
-            "session hook not added; `stone map --install-hook` adds it so each Claude Code session starts with the map\n",
+            "session hook not added; `stone map --install-hook` adds it so each Claude Code session starts with the map and memory rules\n",
         ),
     }
     Ok(out)

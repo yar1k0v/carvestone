@@ -190,6 +190,8 @@ impl Config {
                     .map(|s| s.to_string())
                     .collect()
             }
+            // Memories have no status.
+            ItemType::Memory => Vec::new(),
         }
     }
 }

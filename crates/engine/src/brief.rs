@@ -226,7 +226,7 @@ fn item_words(entry: &Entry) -> BTreeSet<String> {
 }
 
 /// A plural without its `s`, so `violations` meets `violation`. Short words stay as they are.
-fn stem(word: &str) -> String {
+pub(crate) fn stem(word: &str) -> String {
     match word.strip_suffix('s') {
         Some(root) if word.chars().count() >= 5 => root.to_string(),
         _ => word.to_string(),
@@ -590,60 +590,4 @@ fn precedents_part(repo: &Repo, label: &str) -> Option<Part> {
 /// An error on one line, so a cut by lines never splits it.
 fn one_line(error: &EngineError) -> String {
     error.to_string().split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn hit(id: &str, title: &str) -> (Precedent, BTreeSet<String>) {
-        let precedent = Precedent {
-            id: id.to_string(),
-            title: Some(title.to_string()),
-            score: 0,
-            matched: vec!["component arch/x".to_string()],
-            files: Vec::new(),
-            more_files: 0,
-        };
-        let words = title
-            .split(|c: char| !c.is_alphanumeric())
-            .map(str::to_lowercase)
-            .filter(|w| w.chars().count() >= 4)
-            .map(|w| stem(&w))
-            .collect();
-        (precedent, words)
-    }
-
-    fn set(words: &[&str]) -> BTreeSet<String> {
-        words.iter().map(|w| w.to_string()).collect()
-    }
-
-    #[test]
-    fn by_words_keeps_only_tasks_that_share_a_word() {
-        // (a) a task that shares a word is kept and says which.
-        let kept = by_words(
-            &set(&["violation"]),
-            vec![hit("CS-1", "Violation rules for night driving")],
-        );
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].matched, vec!["component arch/x", "words violation"]);
-
-        // (b) a task on the same component with no shared word is dropped.
-        let kept = by_words(&set(&["violation"]), vec![hit("CS-2", "portal README uses port 3001")]);
-        assert!(kept.is_empty());
-
-        // (c) two kept tasks: the one sharing two words comes first.
-        let kept = by_words(
-            &set(&["violation", "night"]),
-            vec![hit("CS-3", "Violation list"), hit("CS-4", "Night violations report")],
-        );
-        let ids: Vec<&str> = kept.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["CS-4", "CS-3"]);
-
-        // (d) the stem drops a plural `s` from words of 5 or more chars only.
-        assert_eq!(stem("violations"), "violation");
-        assert_eq!(stem("rules"), "rule");
-        assert_eq!(stem("uses"), "uses");
-        assert_eq!(stem("bus"), "bus");
-    }
 }

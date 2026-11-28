@@ -148,6 +148,33 @@ pub fn hook_path(repo: &Repo) -> Result<PathBuf, EngineError> {
     Ok(hook_files(repo)?.remove(0).path)
 }
 
+/// The hook text: `None` runs `stone` from PATH (the text `install_hooks` writes); `Some(path)`
+/// runs the copy of stone at `path` and does nothing when that file is gone.
+pub fn hook_text(exe: Option<&str>) -> String {
+    match exe {
+        None => HOOK.to_string(),
+        Some(path) => {
+            let head: String = HOOK.lines().take(3).map(|l| format!("{l}\n")).collect();
+            format!("{head}stone=\"{path}\"\n[ -x \"$stone\" ] || exit 0\nexec \"$stone\" commit-msg --check \"$1\"\n")
+        }
+    }
+}
+
+/// Whether `text` is one of the hook texts stone writes, unchanged: the PATH form or the form that
+/// names a copy. A hook changed by hand is not stock even when it keeps the marker.
+pub fn is_stock_hook(text: &str) -> bool {
+    let text = text.replace("\r\n", "\n");
+    if text == HOOK {
+        return true;
+    }
+    let named = text
+        .lines()
+        .nth(3)
+        .and_then(|l| l.strip_prefix("stone=\""))
+        .and_then(|l| l.strip_suffix('"'));
+    named.is_some_and(|path| text == hook_text(Some(path)))
+}
+
 fn is_ours(text: &str) -> bool {
     text.lines().any(|l| l.trim_end() == HOOK_MARKER)
 }

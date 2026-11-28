@@ -4,8 +4,10 @@
 //!
 //! Each question lists the items a top-down answer must include, tagged with a level from
 //! business down to code. An expected item counts as found when the answerer returns it. An
-//! absence question lists the levels that must have no hit in the top ten. Only `search` answers
-//! today; later tasks add `brief` climbs and `context` as rows in [`ANSWERERS`].
+//! absence question lists the levels that must have no hit in the top ten. Three answerers run:
+//! `search` (its top ten hits), `search@500` (hits up to about the tokens a context answer spends)
+//! and `context` (the path items the route map shows at the default budget, not those it leaves
+//! out); later tasks add more as rows in [`ANSWERERS`].
 //!
 //! The sets, who wrote them, how done tasks count and the held-out rule are in
 //! `bench/questions/README.md`. A held-out set prints totals only, so nobody tunes to it.
@@ -25,8 +27,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use carvestone_core::ItemType;
+use carvestone_engine::answer::{self, Level};
+use carvestone_engine::context::context;
 use carvestone_engine::resolve::Snapshot;
 use carvestone_engine::search::{SearchQuery, search};
+use carvestone_engine::tiers;
 use carvestone_engine::{Repo, Severity};
 use common::Tmp;
 use serde::Deserialize;
@@ -134,7 +139,15 @@ struct Answer {
 type Answerer = fn(&Repo, &Snapshot, &str) -> Answer;
 
 /// Named answerers, one table row each in `bench/questions/results.md`.
-const ANSWERERS: [(&str, Answerer); 1] = [("search", by_search)];
+const ANSWERERS: [(&str, Answerer); 3] = [
+    ("search", by_search),
+    ("search@500", by_search_matched),
+    ("context", by_context),
+];
+/// The token budget of the matched search row: about the mean tokens of a context answer.
+const MATCHED_TOKENS: usize = 500;
+/// Hits the matched search may read before its budget stops it.
+const MATCHED_LIMIT: usize = 40;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -175,15 +188,26 @@ fn level_of(snap: &Snapshot, item: &str, code: bool) -> Option<&'static str> {
             _ => None,
         },
         ItemType::Reference => None,
+        ItemType::Memory => None,
     }
 }
 
 fn by_search(repo: &Repo, snap: &Snapshot, question: &str) -> Answer {
+    search_with(repo, snap, question, TOP, None)
+}
+
+/// Search with as many tokens as a context answer spends, so the two compare at one cost.
+fn by_search_matched(repo: &Repo, snap: &Snapshot, question: &str) -> Answer {
+    search_with(repo, snap, question, MATCHED_LIMIT, Some(MATCHED_TOKENS))
+}
+
+fn search_with(repo: &Repo, snap: &Snapshot, question: &str, limit: usize, budget: Option<usize>) -> Answer {
     let result = search(
         repo,
         &SearchQuery {
             text: question.to_string(),
-            limit: TOP,
+            limit,
+            budget,
             ..SearchQuery::default()
         },
     )
@@ -203,6 +227,34 @@ fn by_search(repo: &Repo, snap: &Snapshot, question: &str) -> Answer {
         }
     }
     let tokens = result.hits.iter().map(|hit| hit.cost()).sum();
+    Answer { items, tokens }
+}
+
+/// The path items the answer shows at the default budget (not Left out), in rank order.
+fn by_context(repo: &Repo, snap: &Snapshot, question: &str) -> Answer {
+    let answer = context(repo, question).unwrap_or_else(|err| panic!("context {question:?}: {err}"));
+    let text = answer::render(&answer, None);
+    let shown: BTreeSet<&str> = text
+        .split("\n\n")
+        .filter_map(|block| block.strip_prefix("## Path, top first\n"))
+        .flat_map(str::lines)
+        .filter_map(|line| line.strip_prefix("- ")?.split(' ').nth(1))
+        .collect();
+    let mut items: Vec<(String, Option<&'static str>)> = Vec::new();
+    for item in answer.path.iter().filter(|item| shown.contains(item.id.as_str())) {
+        let (id, level) = if item.level == Level::Code {
+            let path = item.id.split_once('#').map_or(item.id.as_str(), |(path, _)| path);
+            (path.replace('\\', "/"), Some("code"))
+        } else {
+            let id = entry_id(snap, &item.id);
+            let level = level_of(snap, &id, false);
+            (id, level)
+        };
+        if !items.iter().any(|(seen, _)| *seen == id) {
+            items.push((id, level));
+        }
+    }
+    let tokens = tiers::tokens(&text);
     Answer { items, tokens }
 }
 

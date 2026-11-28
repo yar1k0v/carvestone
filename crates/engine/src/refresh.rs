@@ -227,8 +227,8 @@ fn index_file(repo: &Repo, links: &LinkContext, tx: &Transaction, file: &FileSta
     };
     let title = item.fields.title.clone().unwrap_or_default();
     let mut section = tx.prepare_cached(
-        "INSERT INTO sections(file_id, item_id, anchor, title, level, line_start, line_end, kind, status, milestone, text) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO sections(file_id, item_id, anchor, title, level, line_start, line_end, kind, status, milestone, text, doc_level) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?;
     let mut fts = tx.prepare_cached("INSERT INTO fts(rowid, title, heading, body) VALUES (?1, ?2, ?3, ?4)")?;
     let units = units_of(item);
@@ -245,6 +245,7 @@ fn index_file(repo: &Repo, links: &LinkContext, tx: &Transaction, file: &FileSta
             item.fields.status,
             item.fields.milestone,
             unit.text,
+            item.fields.level,
         ])?;
         let heading = if unit.anchor.is_empty() {
             ""

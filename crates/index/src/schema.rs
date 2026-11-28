@@ -130,6 +130,9 @@ CREATE TABLE sections (
     anchor     TEXT NOT NULL,
     title      TEXT NOT NULL,
     level      INTEGER NOT NULL,
+    -- `level` is the heading depth; `doc_level` is the item's `level` field (business, product,
+    -- feature, spec, hld, lld), null when it has none.
+    doc_level  TEXT,
     line_start INTEGER NOT NULL,
     line_end   INTEGER NOT NULL,
     kind       TEXT NOT NULL,
@@ -144,7 +147,7 @@ CREATE VIRTUAL TABLE fts USING fts5(
     title,
     heading,
     body,
-    tokenize = "unicode61 tokenchars '_-'"
+    tokenize = "porter unicode61 tokenchars '_-'"
 );
 
 CREATE TABLE links (
@@ -322,7 +325,7 @@ CREATE VIEW masked_edges AS
     r#";
 
 -- Symbols in search. Written and cleared by refresh next to the `symbols`
--- rows, keyed by symbol id as rowid; no triggers.
+-- rows, keyed by symbol id as rowid; no triggers. Unstemmed on purpose: names match as written.
 CREATE VIRTUAL TABLE symbols_fts USING fts5(
     name,
     qname,

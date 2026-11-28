@@ -1,13 +1,15 @@
-//! The four read tools: argument structs, schemas and handlers. Each handler
+//! The five read tools: argument structs, schemas and handlers. Each handler
 //! parses its arguments, calls one engine function and renders the result as
-//! compact JSON; no tool logic lives here.
+//! compact JSON, or for `context` as the labelled answer text; no tool logic lives here.
 
 use std::sync::Arc;
 
 use carvestone_engine::EngineError;
 use carvestone_engine::Repo;
+use carvestone_engine::answer;
 use carvestone_engine::code::{self, CodeQuery};
 use carvestone_engine::code_graph;
+use carvestone_engine::context::context;
 use carvestone_engine::query::ListFilter;
 use carvestone_engine::search::{SearchQuery, search};
 use rmcp::model::{CallToolResult, JsonObject, Tool};
@@ -41,6 +43,10 @@ pub fn definitions() -> Vec<Tool> {
             "code",
             "Query the code graph: find symbols, uses (who depends on a target), deps, impact, path between two targets, explain a component.",
         ),
+        tool::<ContextArgs>(
+            "context",
+            "Walk a question or an item id top-down: business, product, feature, spec, architecture, decisions, work and code, with gaps and the next commands.",
+        ),
     ]
 }
 
@@ -51,6 +57,7 @@ pub fn call(name: &str, args: &JsonObject, repo: &Repo) -> CallToolResult {
         "get" => run(name, args, |a: GetArgs| get_tool(repo, a)),
         "list" => run(name, args, |a: ListArgs| list_tool(repo, a)),
         "code" => run(name, args, |a: CodeArgs| code_tool(repo, a)),
+        "context" => run_text(name, args, |a: ContextArgs| context_tool(repo, a)),
         other => errors::tool_error(format!("unknown tool `{other}`; call `tools/list` for the names")),
     }
 }
@@ -82,6 +89,21 @@ where
             Ok(text) => errors::text(text),
             Err(_) => errors::tool_error(errors::INTERNAL),
         },
+        Err(err) => errors::tool_error(err.to_string()),
+    }
+}
+
+/// Like [`run`], but the body's text is sent as it is, not as JSON.
+fn run_text<A>(tool: &str, args: &JsonObject, body: impl FnOnce(A) -> Result<String, EngineError>) -> CallToolResult
+where
+    A: serde::de::DeserializeOwned,
+{
+    let args: A = match serde_json::from_value(serde_json::Value::Object(args.clone())) {
+        Ok(args) => args,
+        Err(err) => return errors::tool_error(format!("invalid arguments for {tool}: {err}")),
+    };
+    match body(args) {
+        Ok(text) => errors::text(text),
         Err(err) => errors::tool_error(err.to_string()),
     }
 }
@@ -220,4 +242,17 @@ fn code_tool(repo: &Repo, args: CodeArgs) -> Result<serde_json::Value, EngineErr
         }
     };
     value.map_err(|_| EngineError::Invalid(errors::INTERNAL.to_string()))
+}
+
+/// Arguments of `context`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ContextArgs {
+    /// A plain question or an item id.
+    question: String,
+    /// Tokens: 500, 2000 or 8000 tiers (default 1000).
+    budget: Option<usize>,
+}
+
+fn context_tool(repo: &Repo, args: ContextArgs) -> Result<String, EngineError> {
+    Ok(answer::render(&context(repo, &args.question)?, args.budget))
 }

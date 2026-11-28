@@ -213,11 +213,7 @@ pub fn install_merge_driver(root: &Path) -> Result<MergeDriver, EngineError> {
     }
     let exe = std::env::current_exe()
         .map_err(|err| EngineError::Invalid(format!("cannot find the stone binary to name as merge driver: {err}")))?;
-    // Forward slashes, so the shell git runs the driver in does not eat the backslashes.
-    let command = format!(
-        "\"{}\" merge-file %O %A %B %P",
-        exe.display().to_string().replace('\\', "/")
-    );
+    let command = merge_driver_command(&exe);
     let added = append_lines(&root.join(".gitattributes"), &["stone/**/*.md merge=stone"])?;
     let git = carvestone_git::Git::new(root);
     git.set_config("merge.stone.name", "stone item merge")?;
@@ -226,6 +222,15 @@ pub fn install_merge_driver(root: &Path) -> Result<MergeDriver, EngineError> {
         attributes_added: !added.is_empty(),
         command,
     })
+}
+
+/// The command git runs to merge a stone item with the binary at `exe`.
+pub fn merge_driver_command(exe: &Path) -> String {
+    // Forward slashes, so the shell git runs the driver in does not eat the backslashes.
+    format!(
+        "\"{}\" merge-file %O %A %B %P",
+        exe.display().to_string().replace('\\', "/")
+    )
 }
 
 /// Direct subfolders of `root` that hold a `.git` (folder or file), sorted, as `name/`.
@@ -357,7 +362,7 @@ pub fn init_with(root: &Path, prefix: Option<&str>, done_needs_plan: bool) -> Re
 /// Adds each of `wanted` to the line file at `path` (`.gitignore`, `.gitattributes`) unless a line
 /// already holds it (a leading or trailing `/` does not matter); keeps the file's line ending.
 /// Returns the lines added.
-fn append_lines(path: &Path, wanted: &[&str]) -> Result<Vec<String>, StoreError> {
+pub(crate) fn append_lines(path: &Path, wanted: &[&str]) -> Result<Vec<String>, StoreError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == ErrorKind::NotFound => String::new(),

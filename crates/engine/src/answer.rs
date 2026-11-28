@@ -30,7 +30,7 @@ pub const TIERS: [usize; 3] = [500, 2000, 8000];
 /// Most path items the 500 tier prints when the budget is below [`DEFAULT_BUDGET`].
 const PATH_CAP_SMALL: usize = 8;
 /// Most path items the 500 tier prints at the default budget or above.
-const PATH_CAP_DEFAULT: usize = 12;
+pub(crate) const PATH_CAP_DEFAULT: usize = 12;
 /// Most next commands an answer prints.
 const NEXT_MAX: usize = 2;
 

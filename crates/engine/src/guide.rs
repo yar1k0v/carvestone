@@ -188,7 +188,7 @@ pub(crate) fn guide_problems(snapshot: &Snapshot, out: &mut Vec<Problem>) {
 /// Whether a code span reads `stone <command> [<subcommand>]` with a command or subcommand stone
 /// does not have. A span that is not a stone command line, or whose next word is a flag or a
 /// placeholder, names nothing wrong.
-fn names_unknown_command(span: &str) -> bool {
+pub(crate) fn names_unknown_command(span: &str) -> bool {
     let mut words = span.split_whitespace();
     if words.next() != Some("stone") {
         return false;
@@ -217,6 +217,7 @@ pub const CLI_COMMANDS: &[&str] = &[
     "code",
     "map",
     "brief",
+    "context",
     "scan",
     "init",
     "new",
@@ -239,6 +240,13 @@ pub const CLI_COMMANDS: &[&str] = &[
     "merge-file",
     "resolve",
     "serve",
+    "remember",
+    "recall",
+    "forget",
+    "session",
+    "self",
+    "skills",
+    "hook",
 ];
 
 /// The nested subcommands as `(command, subcommand)`; the CLI test checks them
@@ -259,6 +267,13 @@ pub const CLI_NESTED: &[(&str, &str)] = &[
     ("config", "add-doc-root"),
     ("config", "add-scip-index"),
     ("config", "merge-driver"),
+    ("session", "close"),
+    ("session", "list"),
+    ("self", "install"),
+    ("self", "vendor"),
+    ("self", "where"),
+    ("skills", "install"),
+    ("skills", "list"),
 ];
 
 /// Tools of other servers the guide may name: the Docs MCP.
