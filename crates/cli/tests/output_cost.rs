@@ -175,14 +175,14 @@ fn typical_calls_stay_under_their_bars() {
         Call {
             label: "search reconcile ledger",
             args: &["search", "reconcile ledger"],
-            // 98: the left-out line now states the size of the hits it cut.
-            bar: 98,
+            // 436: CS-299 ranks the docs (100-char snippets) above the task title lines; measured 363.
+            bar: 436,
         },
         Call {
             label: "search reconcile ledger --budget 200",
             args: &["search", "reconcile ledger", "--budget", "200"],
-            // 98: the left-out line now states the size of the hits it cut.
-            bar: 98,
+            // 230: CS-299 ranks the docs (100-char snippets) above the task title lines; measured 191.
+            bar: 230,
         },
         Call {
             label: "code uses Shop.Ledger.Post",
@@ -282,6 +282,11 @@ fn budget_output_stays_within_the_budget() {
         &["history", "CS-1"],
         &["timeline"],
     ];
+    // Search always prints its first hit: a doc hit and the cut-off sentence can pass 50 tokens.
+    let one_hit = repo.cost(
+        "search reconcile ledger --budget 1",
+        &["search", "reconcile ledger", "--budget", "1"],
+    );
     for budget in [50, 100, 200, 400] {
         let b = budget.to_string();
         for call in calls {
@@ -289,7 +294,8 @@ fn budget_output_stays_within_the_budget() {
             let label = format!("{} --budget {budget}", call.join(" "));
             // Everything printed counts, the cut-off sentence included.
             let tokens = repo.cost(&label, &args);
-            assert!(tokens <= budget, "{label} printed {tokens} tokens");
+            let floor = if call[0] == "search" { one_hit } else { 0 };
+            assert!(tokens <= budget.max(floor), "{label} printed {tokens} tokens");
         }
     }
     // The brief aims for 2,000 tokens when no budget is given, and keeps the task whole.

@@ -11,6 +11,7 @@ The first two rows were on the old 25-question set, before the sets were split a
 | 2026-11-28 | search | baseline | 0.34 | 0.75 | 342 | 0.25 | 1.00 | 0.29 | 0.75 | 0.43 | 0.00 | 0.51 | 0.00 |
 | 2026-11-28 | search | stale docs fixed, levels tagged | 0.36 | 0.71 | 343 | 0.25 | 1.00 | 0.29 | 0.75 | 0.43 | 0.00 | 0.56 | 0.00 |
 | 2026-11-28 | search | CS-310 sets split | 0.34 | 0.58 | 343 | 0.33 | 1.00 | 0.29 | 1.00 | 0.45 | 0.00 | 0.52 | 0.00 |
+| 2026-11-28 | search | CS-299 plain-question ranking | 0.42 | 0.68 | 352 | 0.67 | 1.00 | 0.79 | 1.00 | 0.59 | 0.00 | 0.38 | 0.04 |
 
 ## carvestone-heldout
 
@@ -19,6 +20,7 @@ Written by a separate helper; totals only. 19 questions, 78 expected items.
 | date | answerer | change | recall@10 | MRR | tokens | business | product | feature | spec | decision | arch | work | code |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-28 | search | CS-310 sets split | 0.46 | 0.70 | 354 | 0.50 | 1.00 | 0.50 | 0.50 | 0.74 | 0.00 | 0.53 | 0.00 |
+| 2026-11-28 | search | CS-299 plain-question ranking | 0.49 | 0.82 | 351 | 0.50 | 1.00 | 0.83 | 0.75 | 0.79 | 0.00 | 0.26 | 0.07 |
 
 ## pedalpoint
 
@@ -27,6 +29,7 @@ A made-up bike-sharing store under `bench/questions/pedalpoint`. 15 scored quest
 | date | answerer | change | recall@10 | MRR | tokens | business | product | feature | spec | decision | arch | work | code |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-28 | search | CS-310 sets split | 0.54 | 0.97 | 314 | 0.75 | 0.75 | 0.92 | 0.75 | 0.60 | 0.00 | 0.64 | 0.00 |
+| 2026-11-28 | search | CS-299 plain-question ranking | 0.59 | 0.80 | 313 | 0.75 | 0.50 | 0.83 | 1.00 | 0.80 | 0.33 | 0.71 | 0.00 |
 
 ## Absence
 

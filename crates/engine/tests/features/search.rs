@@ -200,3 +200,142 @@ fn errors() {
         assert!(err.to_string().contains(want), "{what}: {err}");
     }
 }
+
+#[test]
+fn a_long_question_ranks_the_doc_above_the_task_note() {
+    let store = Store::new();
+    store.write(
+        "stone/docs/overview.md",
+        "---\ntype: doc\ntitle: Overview\n---\n\n## Who uses it\n\nTeams use stone to plan work and record decisions.\n",
+    );
+    // The note repeats the words, so its BM25 alone beats the doc's.
+    store.write(
+        "stone/tasks/CS-1.md",
+        "---\ntype: task\ntitle: Note\nstatus: todo\n---\n\n## Notes\n\nUses stone: plan work, record decisions. \
+         Stone uses plan work; record decisions in stone.\n",
+    );
+    let repo = store.repo();
+
+    let found = search(&repo, &query("who uses stone to plan the work and record decisions")).unwrap();
+    assert_eq!(ids(&found.hits), ["docs/overview", "tasks/CS-1"]);
+    assert_eq!(found.hits[0].anchor.as_deref(), Some("who-uses-it"));
+}
+
+#[test]
+fn stopwords_are_ignored() {
+    let store = Store::new();
+    store.write("stone/docs/guide.md", GUIDE);
+    let repo = store.repo();
+
+    let plain = search(&repo, &query("installer")).unwrap();
+    let question = search(&repo, &query("what is the installer")).unwrap();
+    assert_eq!(ids(&plain.hits), ["docs/guide"]);
+    assert_eq!(question.hits, plain.hits);
+    // A query of only stopwords still searches.
+    assert!(search(&repo, &query("the of")).is_ok());
+}
+
+#[test]
+fn identical_sections_collapse_to_one_hit() {
+    let store = Store::new();
+    for (name, body) in [
+        ("a", "shared words here"),
+        ("b", "shared words here"),
+        ("c", "shared words elsewhere"),
+    ] {
+        store.write(
+            &format!("stone/docs/{name}.md"),
+            &format!("---\ntype: doc\ntitle: Notes\n---\n\n## Part\n\n{body}\n"),
+        );
+    }
+    let repo = store.repo();
+
+    let found = search(&repo, &query("shared")).unwrap();
+    // Ties sort by id, so the copy in docs/a is the one kept.
+    assert_eq!(ids(&found.hits), ["docs/a", "docs/c"]);
+    assert_eq!((found.truncated, found.omitted), (false, 0));
+}
+
+#[test]
+fn stale_items_rank_below_current_ones() {
+    let store = Store::new();
+    // Each stale item sorts first by id, so only the factor can put the current one ahead.
+    store.write(
+        "stone/docs/a-old.md",
+        "---\ntype: doc\ntitle: Old\nstatus: deprecated\n---\n\n## Part\n\nThe cache is cold.\n",
+    );
+    store.write(
+        "stone/docs/b-new.md",
+        "---\ntype: doc\ntitle: New\nstatus: stable\n---\n\n## Part\n\nThe cache is warm.\n",
+    );
+    store.write(
+        "stone/tasks/CS-1.md",
+        "---\ntype: task\ntitle: One\nstatus: done\n---\n\n## Notes\n\nThe cache is cold.\n",
+    );
+    store.write(
+        "stone/tasks/CS-2.md",
+        "---\ntype: task\ntitle: Two\nstatus: todo\n---\n\n## Notes\n\nThe cache is warm.\n",
+    );
+    let repo = store.repo();
+
+    let found = search(&repo, &query("cache")).unwrap();
+    let got = ids(&found.hits);
+    let at = |id: &str| {
+        got.iter()
+            .position(|g| *g == id)
+            .unwrap_or_else(|| panic!("{id} in {got:?}"))
+    };
+    assert!(at("docs/b-new") < at("docs/a-old"), "{got:?}");
+    assert!(at("tasks/CS-2") < at("tasks/CS-1"), "{got:?}");
+}
+
+#[test]
+fn short_queries_keep_every_word() {
+    let store = Store::new();
+    for (name, body) in [("one", "alpha"), ("three", "alpha beta gamma"), ("two", "alpha beta")] {
+        store.write(
+            &format!("stone/docs/{name}.md"),
+            &format!("---\ntype: doc\ntitle: Doc\n---\n\n## Part\n\n{body}\n"),
+        );
+    }
+    let repo = store.repo();
+
+    assert_eq!(
+        ids(&search(&repo, &query("alpha beta gamma")).unwrap().hits),
+        ["docs/three"]
+    );
+    // No section holds both words, so any word matches.
+    let fallback = search(&repo, &query("alpha zeta")).unwrap();
+    let mut alpha = ids(&fallback.hits);
+    alpha.sort_unstable();
+    assert_eq!(alpha, ["docs/one", "docs/three", "docs/two"]);
+    // Four words: any word matches, and covering more of them ranks first.
+    let long = search(&repo, &query("alpha beta gamma delta")).unwrap();
+    assert_eq!(ids(&long.hits).len(), 3);
+    assert_eq!(long.hits[0].id, "docs/three");
+}
+
+#[test]
+fn a_long_query_ranks_the_section_covering_more_words_first() {
+    let store = Store::new();
+    // BM25 alone ranks the short section that repeats two words first (gamma and delta are in
+    // many sections), so only the coverage bonus can put the section with all four ahead.
+    store.write(
+        "stone/docs/a-two.md",
+        "---\ntype: doc\ntitle: Two\n---\n\n## Part\n\nalpha beta, alpha beta.\n",
+    );
+    store.write(
+        "stone/docs/b-four.md",
+        "---\ntype: doc\ntitle: Four\n---\n\n## Part\n\nalpha beta gamma delta in one sentence.\n",
+    );
+    for n in 1..=6 {
+        store.write(
+            &format!("stone/docs/c-filler-{n}.md"),
+            &format!("---\ntype: doc\ntitle: Filler {n}\n---\n\n## Part\n\ngamma delta {n} and other filler text.\n"),
+        );
+    }
+    let repo = store.repo();
+
+    let found = search(&repo, &query("alpha beta gamma delta")).unwrap();
+    assert_eq!(&ids(&found.hits)[..2], ["docs/b-four", "docs/a-two"]);
+}
