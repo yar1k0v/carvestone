@@ -118,8 +118,8 @@ pub const LIST_KEYS: [&str; 9] = [
     "libraries",
 ];
 
-/// The design levels a doc may name in `level`.
-pub const LEVELS: [&str; 2] = ["hld", "lld"];
+/// The levels a doc may name in `level`, top first: business, product, feature and spec, then the design levels hld and lld.
+pub const LEVELS: [&str; 6] = ["business", "product", "feature", "spec", "hld", "lld"];
 
 /// The `kind` values a system may carry: a person, or a system outside the product.
 pub const SYSTEM_KINDS: [&str; 2] = ["person", "external"];
@@ -127,7 +127,7 @@ pub const SYSTEM_KINDS: [&str; 2] = ["person", "external"];
 /// The `kind` values a container may carry: a data store or a message bus.
 pub const CONTAINER_KINDS: [&str; 1] = ["store"];
 
-pub const SCALAR_KEYS: [&str; 20] = [
+pub const SCALAR_KEYS: [&str; 21] = [
     "title",
     "description",
     "status",
@@ -148,6 +148,7 @@ pub const SCALAR_KEYS: [&str; 20] = [
     "technology",
     "parent",
     "level",
+    "feature",
 ];
 
 /// Every typed frontmatter key of every item type. `type` lives in
@@ -194,9 +195,12 @@ pub struct Fields {
     pub technology: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    /// The design level of a doc: `hld` or `lld`.
+    /// The level of a doc: `business`, `product`, `feature`, `spec`, `hld` or `lld`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
+    /// The feature doc a plan, milestone or task serves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -260,6 +264,7 @@ impl Fields {
             "technology" => Some(&mut self.technology),
             "parent" => Some(&mut self.parent),
             "level" => Some(&mut self.level),
+            "feature" => Some(&mut self.feature),
             _ => None,
         }
     }

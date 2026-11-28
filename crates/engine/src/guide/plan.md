@@ -13,3 +13,5 @@ Plans and tasks live in the store, so the next agent finds them without the chat
 9. How the parts connect at run time is data: `stone arch connect <from> <to> --does <verb phrase> [--over <protocol>]` writes one connection; `stone instructions design` has the order. Only a flow through several parts is a `C4Dynamic` mermaid fence in a doc.
 
 A plan names the milestone it serves with `--set milestone=M-n`, and its tasks carry the same milestone.
+
+A plan, milestone or task names the feature it serves with `--set feature=<doc>`.

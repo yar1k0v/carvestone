@@ -203,7 +203,7 @@ fn typical_calls_stay_under_their_bars() {
         Call {
             label: "instructions plan",
             args: &["instructions", "plan"],
-            bar: 580,
+            bar: 600,
         },
     ];
     let repo = Repo::new();

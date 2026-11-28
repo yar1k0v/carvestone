@@ -246,7 +246,7 @@ pub(crate) fn code_link_problems(
 }
 
 /// Frontmatter keys whose values name other items.
-pub(crate) const RELATION_KEYS: [&str; 8] = [
+pub(crate) const RELATION_KEYS: [&str; 9] = [
     "links",
     "depends_on",
     "components",
@@ -255,6 +255,7 @@ pub(crate) const RELATION_KEYS: [&str; 8] = [
     "plan",
     "supersedes",
     "parent",
+    "feature",
 ];
 
 /// The values of one `RELATION_KEYS` field.
@@ -267,6 +268,7 @@ pub(crate) fn relation_values<'a>(f: &'a carvestone_core::Fields, key: &str) -> 
         "milestone" => f.milestone.iter().collect(),
         "plan" => f.plan.iter().collect(),
         "supersedes" => f.supersedes.iter().collect(),
+        "feature" => f.feature.iter().collect(),
         _ => f.parent.iter().collect(),
     }
 }

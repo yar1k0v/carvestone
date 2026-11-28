@@ -3,13 +3,31 @@
 use carvestone_core::{
     Actor, CONTAINER_KINDS, ItemType, LEVELS, SYSTEM_KINDS, USES_MAX_WORDS, section_text, sections, uses_bullets,
 };
-use carvestone_store::Config;
+use carvestone_store::{Config, Entry};
 
 use crate::arch_graph::target_id;
 use crate::check::Problem;
 use crate::resolve::Snapshot;
 
+/// True for a doc that sits at the feature level.
+fn is_feature_doc(entry: &Entry) -> bool {
+    entry
+        .item
+        .as_ref()
+        .is_some_and(|item| item.item_type() == Some(ItemType::Doc) && item.fields.level.as_deref() == Some("feature"))
+}
+
+/// True when the item named by `target` has a `feature` of its own.
+fn names_feature(snapshot: &Snapshot, target: Option<&String>) -> bool {
+    target
+        .and_then(|t| snapshot.resolve(t).ok())
+        .and_then(|(entry, _)| entry.item.as_ref())
+        .is_some_and(|item| item.fields.feature.is_some())
+}
+
 pub(crate) fn field_problems(config: &Config, snapshot: &Snapshot, out: &mut Vec<Problem>) {
+    // Stores that do not use levels see none of the feature rules.
+    let uses_features = snapshot.entries.iter().any(is_feature_doc);
     for entry in &snapshot.entries {
         let (Ok(doc), Some(item)) = (&entry.doc, &entry.item) else {
             continue;
@@ -43,6 +61,9 @@ pub(crate) fn field_problems(config: &Config, snapshot: &Snapshot, out: &mut Vec
                 "level",
                 format!("level `{level}` is not valid; use one of: {}", LEVELS.join(", ")),
             ));
+        }
+        if uses_features {
+            feature_problems(config, snapshot, entry, ty, &line_of, out);
         }
         if matches!(ty, ItemType::System | ItemType::Container | ItemType::Component) {
             arch_kind_problems(snapshot, path, ty, fields, &line_of, out);
@@ -128,6 +149,58 @@ pub(crate) fn field_problems(config: &Config, snapshot: &Snapshot, out: &mut Vec
                     format!("{id} has no ## Outcome; add one with `stone edit {id} --section outcome`"),
                 ));
             }
+        }
+    }
+}
+
+/// The feature rules: `feature` names a feature doc, an open task reaches one, a feature doc says why.
+fn feature_problems(
+    config: &Config,
+    snapshot: &Snapshot,
+    entry: &Entry,
+    ty: ItemType,
+    line_of: &dyn Fn(&str) -> usize,
+    out: &mut Vec<Problem>,
+) {
+    let Some(item) = &entry.item else { return };
+    let path = entry.path.as_str();
+    let fields = &item.fields;
+    if let Some(target) = &fields.feature
+        && let Ok((found, _)) = snapshot.resolve(target)
+        && !is_feature_doc(found)
+    {
+        out.push(Problem::warning(
+            path,
+            line_of("feature"),
+            "feature",
+            format!("feature `{target}` is not a doc with `level: feature`; point it at a feature doc"),
+        ));
+    }
+    let open = !fields.status.as_deref().is_some_and(|s| config.task_finished(s));
+    if ty == ItemType::Task
+        && open
+        && fields.feature.is_none()
+        && !names_feature(snapshot, fields.plan.as_ref())
+        && !names_feature(snapshot, fields.milestone.as_ref())
+    {
+        out.push(Problem::warning(
+            path,
+            line_of("status"),
+            "feature",
+            "no path up to a feature; set feature=<doc> on the task, its plan or its milestone",
+        ));
+    }
+    if is_feature_doc(entry) {
+        let has_why = sections(&item.body, item.body_line)
+            .iter()
+            .any(|s| s.title.eq_ignore_ascii_case("Why"));
+        if !has_why {
+            out.push(Problem::warning(
+                path,
+                line_of("level"),
+                "feature",
+                "a feature doc says why in plain words under ## Why: what it is for, who uses it and how",
+            ));
         }
     }
 }

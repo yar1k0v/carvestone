@@ -135,3 +135,94 @@ fn problems() {
     ];
     assert_eq!(found, want);
 }
+
+/// A store of levelled docs: `feature` must name a feature doc, an open task must reach one, a feature doc says why.
+fn levels_store(files: &[(&str, &str)]) -> Vec<String> {
+    let store = Store::new();
+    store.write("stone/config.yml", "project: t\ntask_prefix: CS\n");
+    store.write("stone/index.md", INDEX);
+    for (path, text) in files {
+        store.write(&format!("stone/{path}"), text);
+    }
+    store.repo().write_index(false).unwrap();
+    store.git_track();
+    store.repo().check().unwrap().iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn doc_levels() {
+    let why = "\n## Why\n\nIt plans work.\n";
+    let found = levels_store(&[
+        (
+            "docs/product.md",
+            "---\ntype: doc\ntitle: Product\nlevel: product\n---\n",
+        ),
+        (
+            "docs/planner.md",
+            &format!("---\ntype: doc\ntitle: Planner\nlevel: feature\n---\n{why}"),
+        ),
+        (
+            "docs/bare.md",
+            "---\ntype: doc\ntitle: Bare\nlevel: feature\n---\n\n## What\n\nText.\n",
+        ),
+        (
+            "milestones/M-1.md",
+            "---\ntype: milestone\ntitle: First\nstatus: active\nfeature: docs/planner\n---\n",
+        ),
+        ("plans/p.md", "---\ntype: plan\ntitle: Plan\nstatus: active\n---\n"),
+        (
+            "tasks/CS-1.md",
+            "---\ntype: task\ntitle: Direct\nstatus: todo\nfeature: docs/planner\n---\n",
+        ),
+        (
+            "tasks/CS-2.md",
+            "---\ntype: task\ntitle: Via milestone\nstatus: todo\nmilestone: M-1\n---\n",
+        ),
+        ("tasks/CS-3.md", "---\ntype: task\ntitle: Lost\nstatus: todo\n---\n"),
+        (
+            "tasks/CS-4.md",
+            "---\ntype: task\ntitle: Finished\nstatus: done\n---\n\n## Outcome\n\nDone.\n",
+        ),
+        (
+            "tasks/CS-5.md",
+            "---\ntype: task\ntitle: Wrong target\nstatus: todo\nfeature: plans/p\n---\n",
+        ),
+        (
+            "tasks/CS-6.md",
+            "---\ntype: task\ntitle: Via plan\nstatus: todo\nplan: plans/p\n---\n",
+        ),
+        (
+            "plans/q.md",
+            "---\ntype: plan\ntitle: Planned\nstatus: active\nfeature: docs/planner\n---\n",
+        ),
+        (
+            "tasks/CS-7.md",
+            "---\ntype: task\ntitle: Under a plan with a feature\nstatus: todo\nplan: plans/q\n---\n",
+        ),
+        (
+            "tasks/CS-8.md",
+            "---\ntype: task\ntitle: Shelved\nstatus: archived\n---\n",
+        ),
+    ]);
+    let want = [
+        "stone/docs/bare.md:4: feature: a feature doc says why in plain words under ## Why: what it is for, who uses it and how",
+        "stone/tasks/CS-3.md:4: feature: no path up to a feature; set feature=<doc> on the task, its plan or its milestone",
+        "stone/tasks/CS-5.md:5: feature: feature `plans/p` is not a doc with `level: feature`; point it at a feature doc",
+        "stone/tasks/CS-6.md:4: feature: no path up to a feature; set feature=<doc> on the task, its plan or its milestone",
+    ];
+    assert_eq!(found, want);
+
+    // Without a feature doc the store sees no feature rule, and a wrong level still shows.
+    let found = levels_store(&[
+        (
+            "docs/product.md",
+            "---\ntype: doc\ntitle: Product\nlevel: product\n---\n",
+        ),
+        ("docs/odd.md", "---\ntype: doc\ntitle: Odd\nlevel: epic\n---\n"),
+        ("tasks/CS-1.md", "---\ntype: task\ntitle: Lost\nstatus: todo\n---\n"),
+    ]);
+    let want = [
+        "stone/docs/odd.md:4: level: level `epic` is not valid; use one of: business, product, feature, spec, hld, lld",
+    ];
+    assert_eq!(found, want);
+}

@@ -1,6 +1,6 @@
 //! Field changes shared by `new`, `edit`, `link` and `task move`: which keys may be set, what a value may be and how a list changes.
 
-use carvestone_core::{IdScheme, ItemType, LIST_KEYS, SCALAR_KEYS, section_text, sections};
+use carvestone_core::{IdScheme, ItemType, LEVELS, LIST_KEYS, SCALAR_KEYS, section_text, sections};
 use carvestone_store::{Config, Document};
 use serde_norway::Value;
 
@@ -238,6 +238,7 @@ pub(crate) fn check_vocab(config: &Config, ty: ItemType, key: &str, value: &str)
         "status" => config.statuses_for(ty),
         "kind" if ty == ItemType::Task => config.task_kinds.clone(),
         "priority" if ty == ItemType::Task => config.priorities.clone(),
+        "level" => LEVELS.iter().map(|l| (*l).to_string()).collect(),
         _ => return Ok(()),
     };
     if allowed.iter().any(|a| a == value) {
