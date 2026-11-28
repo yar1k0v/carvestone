@@ -1,5 +1,6 @@
 //! Feature tests: one test per scenario, one table test per feature for wrong input.
 
+mod answer;
 mod architecture;
 mod brief;
 mod c4;
