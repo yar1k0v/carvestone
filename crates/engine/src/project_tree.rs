@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use carvestone_core::{Item, ItemType};
+use carvestone_core::{DocKind, Item, ItemType};
 use carvestone_store::Entry;
 use serde::Serialize;
 
@@ -44,7 +44,7 @@ pub(crate) fn docs_at(snapshot: &Snapshot, kind: RungKind) -> Vec<&Entry> {
             entry
                 .item
                 .as_ref()
-                .is_some_and(|item| item.item_type() == Some(ItemType::Doc) && rung_of(item) == Some(kind))
+                .is_some_and(|item| item.doc_kind() == Some(DocKind::Doc) && rung_of(item) == Some(kind))
         })
         .collect();
     docs.sort_by_key(|entry| snapshot.label(entry));
@@ -88,10 +88,19 @@ fn points_at(snapshot: &Snapshot, value: Option<&str>, doc: &Entry) -> bool {
 }
 
 /// The open item of type `ty` that `value` names.
-fn open_item<'a>(snapshot: &'a Snapshot, value: Option<&str>, ty: ItemType) -> Option<&'a Entry> {
+/// The open item `value` names when it passes `wanted`.
+fn open_item<'a>(snapshot: &'a Snapshot, value: Option<&str>, wanted: fn(&Item) -> bool) -> Option<&'a Entry> {
     let (found, _) = snapshot.resolve(value?).ok()?;
     let item = found.item.as_ref()?;
-    (item.item_type() == Some(ty) && is_open(item)).then_some(found)
+    (wanted(item) && is_open(item)).then_some(found)
+}
+
+fn is_milestone(item: &Item) -> bool {
+    item.item_type() == Some(ItemType::Milestone)
+}
+
+fn is_plan_item(item: &Item) -> bool {
+    item.doc_kind() == Some(DocKind::Plan)
 }
 
 /// The open work of one feature doc: groups by milestone or plan, then the tasks left over.
@@ -107,8 +116,8 @@ fn work_lines(snapshot: &Snapshot, doc: &Entry, depth: usize, lines: &mut Vec<Tr
             {
                 return None;
             }
-            let group = open_item(snapshot, item.fields.milestone.as_deref(), ItemType::Milestone)
-                .or_else(|| open_item(snapshot, item.fields.plan.as_deref(), ItemType::Plan));
+            let group = open_item(snapshot, item.fields.milestone.as_deref(), is_milestone)
+                .or_else(|| open_item(snapshot, item.fields.plan.as_deref(), is_plan_item));
             Some((entry, item, group))
         })
         .collect();
@@ -124,7 +133,7 @@ fn work_lines(snapshot: &Snapshot, doc: &Entry, depth: usize, lines: &mut Vec<Tr
         let Some(item) = entry.item.as_ref() else {
             continue;
         };
-        if matches!(item.item_type(), Some(ItemType::Milestone | ItemType::Plan))
+        if (is_milestone(item) || is_plan_item(item))
             && is_open(item)
             && points_at(snapshot, item.fields.feature.as_deref(), doc)
             && !groups.iter().any(|known| known.id == entry.id)
@@ -132,7 +141,7 @@ fn work_lines(snapshot: &Snapshot, doc: &Entry, depth: usize, lines: &mut Vec<Tr
             groups.push(entry);
         }
     }
-    let is_plan = |entry: &Entry| entry.item.as_ref().and_then(Item::item_type) == Some(ItemType::Plan);
+    let is_plan = |entry: &Entry| entry.item.as_ref().is_some_and(is_plan_item);
     groups.sort_by_key(|entry| {
         (
             is_plan(entry),
@@ -168,11 +177,11 @@ fn work_lines(snapshot: &Snapshot, doc: &Entry, depth: usize, lines: &mut Vec<Tr
             false,
         ));
         for (entry, item, _) in inside {
-            lines.push(task_line(depth + 1, *entry, *item));
+            lines.push(task_line(depth + 1, entry, item));
         }
     }
     for (entry, item, _) in tasks.iter().filter(|(_, _, group)| group.is_none()) {
-        lines.push(task_line(depth, *entry, *item));
+        lines.push(task_line(depth, entry, item));
     }
 }
 

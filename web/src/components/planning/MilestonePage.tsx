@@ -1,12 +1,14 @@
 import { useConfig } from "@/api/useConfig";
 import type { ListRow } from "@/api/types/ListRow";
 import { Block, Empty, Flag } from "@/components/architecture/service/parts";
+import { ConnectedColumn } from "@/components/connected/ConnectedColumn";
+import { paragraphLinksOf } from "@/components/connected/connected";
 import { dropTitle } from "@/components/docs/lead";
 import { ErrorNotice } from "@/components/item/ErrorNotice";
 import { isItemView, useCachedRow, useItemQuery } from "@/components/item/useItem";
 import { AppLink } from "@/components/markdown/AppLink";
 import { Markdown } from "@/components/markdown/Markdown";
-import { useGo, useResolver } from "@/components/markdown/useResolver";
+import { useGo, useItemRows, useResolver } from "@/components/markdown/useResolver";
 import { TaskLink } from "@/components/peek/TaskLink";
 import { Loading, LoadingRows } from "@/components/ui/skeleton";
 import { StackedBar, tally } from "@/components/ui/status";
@@ -31,7 +33,7 @@ function Plans({ id }: { id: string }) {
   if (work.isPending) return <LoadingRows rows={1} />;
   if (plans.length === 0) return <Empty>No plan names this milestone yet.</Empty>;
   return (
-    <ul aria-label="Plans" className="slab divide-y overflow-hidden">
+    <ul aria-label="Plans" className="rows divide-y overflow-hidden">
       {plans.map((row) => {
         const t = tally((work.byPlan.get(refKey(row.id)) ?? []).map((task) => task.status));
         return (
@@ -53,7 +55,7 @@ function Plans({ id }: { id: string }) {
 function Blockers({ blockers }: { blockers: Blocker[] }) {
   if (blockers.length === 0) return <Empty>No open task here is blocked.</Empty>;
   return (
-    <ul aria-label="Blockers" className="slab divide-y overflow-hidden">
+    <ul aria-label="Blockers" className="rows divide-y overflow-hidden">
       {blockers.map(({ task, waitingOn }) => (
         <li key={task.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3.5 py-2 text-sm">
           <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">{task.short ?? task.id}</span>
@@ -73,6 +75,7 @@ export function MilestonePage({ id }: { id: string }) {
   const tasks = useMilestoneTasks(id);
   const config = useConfig();
   const resolver = useResolver();
+  const itemRows = useItemRows();
   const go = useGo();
   const rows = tasks.data ?? NO_TASKS;
   const blockers = useBlockers(rows);
@@ -119,7 +122,7 @@ export function MilestonePage({ id }: { id: string }) {
         </div>
         <StackedBar tally={t} label="Milestone progress" className="mt-4 h-2 max-w-xl" />
       </header>
-      <Markdown source={dropTitle(view.body, textField(view.fields, "title") ?? "")} resolver={resolver} fromId={view.id} onNavigate={go} />
+      <Markdown source={dropTitle(view.body, textField(view.fields, "title") ?? "")} resolver={resolver} fromId={view.id} onNavigate={go} paragraphLinks={paragraphLinksOf(view.links, itemRows.data ?? [])} />
       <div className="mt-6">
         <Block id="milestone-plan" title="Plan">
           <Plans id={id} />
@@ -134,6 +137,7 @@ export function MilestonePage({ id }: { id: string }) {
           <TaskGroups tasks={rows} statuses={config.data?.statuses.task} />
         </Block>
       </div>
+      <ConnectedColumn item={view} />
     </article>
   );
 }

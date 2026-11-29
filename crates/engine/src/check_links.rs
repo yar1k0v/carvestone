@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use carvestone_core::{body_links, diagrams, md_links};
+use carvestone_core::{body_links, diagrams, md_links, para_anchors};
 use carvestone_graph::lang_of;
 use carvestone_store::{Config, Entry};
 use rusqlite::{Connection, OptionalExtension};
@@ -241,6 +241,13 @@ pub(crate) fn code_link_problems(
                 out.push(Problem::new(&entry.path, line, "code-link", message));
             }
         }
+        for para in para_anchors(&item.body, item.body_line) {
+            for code in para.targets.iter().filter_map(|t| t.strip_prefix("code:")) {
+                if let Some(message) = resolver.resolve(code)?.problem() {
+                    out.push(Problem::new(&entry.path, para.line, "code-link", message));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -329,6 +336,24 @@ fn body_link_problems(ctx: &LinkCtx, entry: &Entry, item: &carvestone_core::Item
     for diagram in diagrams(&item.body, item.body_line) {
         for (line, target) in &diagram.links {
             check_target(ctx, entry, *line, "diagram-link", target, out);
+        }
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for para in para_anchors(&item.body, item.body_line) {
+        if seen.contains(&para.anchor) {
+            out.push(Problem::new(
+                &entry.path,
+                para.line,
+                "anchor",
+                format!(
+                    "paragraph anchor `{}` is in this file twice; links to it reach only the first, so give the other a new id",
+                    para.anchor
+                ),
+            ));
+        }
+        seen.push(para.anchor.clone());
+        for target in para.targets.iter().filter(|t| !t.starts_with("code:")) {
+            check_target(ctx, entry, para.line, "para-link", target, out);
         }
     }
 }

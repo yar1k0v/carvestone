@@ -76,7 +76,7 @@ function TopicBlock({ topic }: { topic: Topic }) {
       <h3 className="text-[15px] font-semibold">
         {topic.name} <span className="font-mono text-xs font-medium text-muted-foreground">{topic.rows.length}</span>
       </h3>
-      <ul className="slab divide-y overflow-hidden">
+      <ul className="rows divide-y overflow-hidden">
         {topic.rows.map(({ task, row }) => (
           <li key={task.id} className="flex items-baseline gap-3 px-3.5 py-[9px]">
             <span className="w-[54px] shrink-0 font-mono text-xs text-muted-foreground">{task.id.replace(/^tasks\//, "")}</span>

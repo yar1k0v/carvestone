@@ -26,7 +26,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use carvestone_core::ItemType;
+use carvestone_core::{DocKind, ItemType};
 use carvestone_engine::answer::{self, Level};
 use carvestone_engine::context::context;
 use carvestone_engine::resolve::Snapshot;
@@ -177,9 +177,10 @@ fn level_of(snap: &Snapshot, item: &str, code: bool) -> Option<&'static str> {
     match item.item_type()? {
         ItemType::Decision => Some("decision"),
         ItemType::System | ItemType::Container | ItemType::Component => Some("arch"),
-        ItemType::Plan => Some("spec"),
         ItemType::Task | ItemType::Milestone => Some("work"),
-        ItemType::Doc => match item.fields.level.as_deref()? {
+        ItemType::Document if item.doc_kind() == Some(DocKind::Plan) => Some("spec"),
+        ItemType::Document if item.doc_kind() == Some(DocKind::Reference) => None,
+        ItemType::Document => match item.fields.level.as_deref()? {
             "business" => Some("business"),
             "product" => Some("product"),
             "feature" => Some("feature"),
@@ -187,8 +188,7 @@ fn level_of(snap: &Snapshot, item: &str, code: bool) -> Option<&'static str> {
             "hld" | "lld" => Some("arch"),
             _ => None,
         },
-        ItemType::Reference => None,
-        ItemType::Memory => None,
+        ItemType::Memory | ItemType::Attribute | ItemType::Template => None,
     }
 }
 

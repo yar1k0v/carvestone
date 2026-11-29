@@ -4,11 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import { keys } from "@/api/keys";
 import type { CodeView } from "@/api/types/CodeView";
 import type { ItemView } from "@/api/types/ItemView";
+import { ConnectedColumn } from "@/components/connected/ConnectedColumn";
+import { paragraphLinksOf } from "@/components/connected/connected";
 import { dropTitle } from "@/components/docs/lead";
 import { AppLink } from "@/components/markdown/AppLink";
 import { Markdown } from "@/components/markdown/Markdown";
 import { codeHref } from "@/components/markdown/links";
-import { useGo, useResolver } from "@/components/markdown/useResolver";
+import { useGo, useItemRows, useResolver } from "@/components/markdown/useResolver";
 import { Loading } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status";
 import { useOutline } from "@/shell/pageFrame";
@@ -53,9 +55,11 @@ function Badge({ children }: { children: string }) {
 
 function ItemBody({ item }: { item: ItemView }) {
   const resolver = useResolver();
+  const rows = useItemRows();
   const go = useGo();
   const hash = useLocation({ select: (location) => location.hash });
   const [tab, setTab] = useState<TabId>("content");
+  const paragraphLinks = useMemo(() => paragraphLinksOf(item.links, rows.data ?? []), [item.links, rows.data]);
   const outline = useMemo(
     () => (tab === "content" ? item.sections.map((section) => ({ id: section.anchor, title: section.title, level: section.level })) : []),
     [tab, item.sections],
@@ -97,7 +101,7 @@ function ItemBody({ item }: { item: ItemView }) {
             <FieldTable fields={item.fields} resolver={resolver} />
             <Libraries libraries={item.libraries ?? []} />
             {ARCH_TYPES.has(item.type) ? <ArchExtras item={item} /> : null}
-            <Markdown source={dropTitle(item.body, title)} resolver={resolver} fromId={item.id} onNavigate={go} activeAnchor={hash} />
+            <Markdown source={dropTitle(item.body, title)} resolver={resolver} fromId={item.id} onNavigate={go} activeAnchor={hash} paragraphLinks={paragraphLinks} />
             <Backlinks items={item.backlinks} />
           </div>
         ) : null}
@@ -105,6 +109,7 @@ function ItemBody({ item }: { item: ItemView }) {
         {tab === "provenance" ? <ProvenanceTab item={item} /> : null}
         {tab === "changed" ? <ChangedFiles files={changed} /> : null}
       </div>
+      <ConnectedColumn item={item} />
     </article>
   );
 }

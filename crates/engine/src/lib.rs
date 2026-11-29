@@ -51,6 +51,7 @@ pub mod links;
 pub mod memory;
 pub mod memory_recall;
 pub mod merge;
+pub mod migrate;
 pub mod modules;
 mod new_item;
 pub mod owner;

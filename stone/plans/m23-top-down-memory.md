@@ -1,5 +1,5 @@
 ---
-type: plan
+type: document
 title: Top-down context, skills and shared memory
 status: draft
 created: 2026-11-28T13:17:44+00:00
@@ -7,6 +7,7 @@ generated: { by: claude-code, at: '2026-11-28T13:17:44+00:00' }
 description: Agents read the project top-down, learn stone from skills, and share memory across harnesses.
 milestone: M-23
 links: [CS-295, CS-296, CS-297, CS-298, CS-299, CS-300, CS-301, CS-302, CS-303, CS-304, CS-305, CS-306, CS-307, CS-308, CS-309, CS-310, CS-311, CS-312, CS-313]
+kind: plan
 ---
 
 ## Goal

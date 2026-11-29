@@ -15,7 +15,7 @@ function planRef(row: ListRow): string {
 
 function PlanRow({ row }: { row: ListRow }) {
   return (
-    <AppLink href={`/plans/${planRef(row)}`} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-accent/50">
+    <AppLink href={`/plans/${planRef(row)}`} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-4 py-3 transition-colors hover:bg-muted">
       <span className="min-w-0 flex-[1_1_360px] font-medium">{row.title ?? row.id}</span>
       <span className="w-[92px] text-right font-mono text-xs text-muted-foreground">{row.created === undefined ? null : dayOf(row.created)}</span>
     </AppLink>
@@ -58,7 +58,7 @@ export function PlanList() {
           <div className="mb-3.5">
             <Chips label="Plan status" value={status} onChange={setChosen} options={statuses.map(([value, count]) => ({ value, label: value, count }))} />
           </div>
-          <div className="slab flex flex-col divide-y overflow-hidden">
+          <div className="rows flex flex-col divide-y overflow-hidden">
             {shown.map((row) => (
               <PlanRow key={row.id} row={row} />
             ))}

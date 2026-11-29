@@ -81,3 +81,18 @@ fn next_lists_a_task_only_when_its_dependencies_are_done() {
     repo.move_task("CS-1", "done", true, false).unwrap();
     assert_eq!(ids(5), ["CS-2", "CS-3"]);
 }
+
+#[test]
+fn an_owner_check_criterion_needs_no_command_but_a_plain_one_does() {
+    let store = Store::new();
+    store.write(
+        "stone/tasks/CS-1.md",
+        "---\ntype: task\ntitle: T\nstatus: todo\n---\n\n## Description\n\nText.\n\n## Acceptance criteria\n\n- [ ] Owner check: open the page and see the list\n- [ ] the page loads\n",
+    );
+    let gaps = store.repo().task_check("CS-1").unwrap().gaps;
+    assert!(!gaps.iter().any(|g| g.starts_with("criterion 1 ")), "{gaps:?}");
+    assert!(
+        gaps.iter().any(|g| g.starts_with("criterion 2 carries no command")),
+        "{gaps:?}"
+    );
+}

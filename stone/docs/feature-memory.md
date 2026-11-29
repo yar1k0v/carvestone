@@ -1,5 +1,5 @@
 ---
-type: doc
+type: document
 title: Memory
 status: draft
 created: 2026-11-28T13:46:17+00:00
@@ -7,6 +7,7 @@ generated: { by: claude-code, at: '2026-11-28T17:43:29+00:00' }
 description: Notes, decisions and session summaries that any harness writes and every agent reads.
 links: [plans/m23-top-down-memory]
 level: feature
+kind: doc
 ---
 
 Stone keeps what agents and people learn while they work, linked to the parts of the project it is about.

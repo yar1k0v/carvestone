@@ -5,10 +5,10 @@ description: The stone binary; it parses arguments and renders results.
 status: stable
 technology: Rust
 code: ['crates/cli/**']
-uses: [arch/carvestone/stone/engine, arch/carvestone/stone/mcp, arch/carvestone/stone/server]
+uses: [arch/carvestone/stone/engine, arch/carvestone/stone/mcp, arch/carvestone/stone/server, arch/carvestone/stone/core]
 parent: arch/carvestone/stone
 created: 2026-10-25
-generated: { by: claude-code, at: 2026-11-11 }
+generated: { by: claude-code, at: '2026-11-29T00:36:47+00:00' }
 ---
 
 ## Responsibilities
@@ -25,6 +25,7 @@ Errors print one line starting with a cross mark and exit 1; usage mistakes exit
 
 ## Uses
 
+- [[arch/carvestone/stone/core]]: Reads ids and item types
 - [[arch/carvestone/stone/engine]]: Runs every command
 - [[arch/carvestone/stone/mcp]]: Serves the read-only tools
 - [[arch/carvestone/stone/server]]: Starts the browser server

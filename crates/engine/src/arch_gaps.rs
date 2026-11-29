@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use carvestone_core::ItemType;
+use carvestone_core::DocKind;
 use serde::Serialize;
 
 use crate::arch_graph::{ArchNode, DriftKind, arch_graph};
@@ -72,7 +72,7 @@ fn documented(repo: &Repo, snapshot: &Snapshot) -> Result<BTreeSet<String>, Engi
         snapshot
             .entries
             .iter()
-            .any(|e| e.id.as_str() == id && e.item.as_ref().and_then(|i| i.item_type()) == Some(ItemType::Doc))
+            .any(|e| e.id.as_str() == id && e.item.as_ref().and_then(|i| i.doc_kind()) == Some(DocKind::Doc))
     };
     let mut out = BTreeSet::new();
     for entry in &snapshot.entries {
@@ -86,7 +86,7 @@ fn documented(repo: &Repo, snapshot: &Snapshot) -> Result<BTreeSet<String>, Engi
     }
     for doc in &snapshot.entries {
         let Some(item) = &doc.item else { continue };
-        if item.item_type() != Some(ItemType::Doc) {
+        if item.doc_kind() != Some(DocKind::Doc) {
             continue;
         }
         for name in &item.fields.components {

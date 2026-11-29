@@ -4,6 +4,9 @@ type TitleOf = (id: string) => string | undefined;
 
 const WORK_STORES = new Set(["tasks", "plans", "milestones"]);
 
+/** The sidebar group the work pages sit under. */
+const WORK = "Work";
+
 function architecture(tail: string, titleOf: TitleOf): Crumb[] {
   const parts = tail.split("/");
   const below = parts.flatMap((part, at): Crumb[] => {
@@ -15,14 +18,14 @@ function architecture(tail: string, titleOf: TitleOf): Crumb[] {
 }
 
 function workSection(label: string, href: string, tail: string, titleOf: TitleOf): Crumb[] {
-  if (tail === "") return [{ label: "Now" }, { label }];
-  return [{ label: "Now" }, { label, href }, { label: titleOf(`${href.slice(1)}/${tail}`) ?? titleOf(tail) ?? tail }];
+  if (tail === "") return [{ label: WORK }, { label }];
+  return [{ label: WORK }, { label, href }, { label: titleOf(`${href.slice(1)}/${tail}`) ?? titleOf(tail) ?? tail }];
 }
 
 function item(tail: string, titleOf: TitleOf): Crumb[] {
   const store = tail.split("/")[0] ?? "";
   const label = titleOf(tail) ?? tail;
-  if (WORK_STORES.has(store)) return [{ label: "Now" }, { label }];
+  if (WORK_STORES.has(store)) return [{ label: WORK }, { label }];
   if (store === "arch") return [{ label: "System", href: "/architecture" }, { label }];
   return [{ label: "Library", href: "/docs" }, { label }];
 }
@@ -30,15 +33,11 @@ function item(tail: string, titleOf: TitleOf): Crumb[] {
 function trailOf(root: string, tail: string, titleOf: TitleOf): Crumb[] {
   switch (root) {
     case "":
-      return [{ label: "Now" }];
-    case "product":
-      return [{ label: "Product" }];
-    case "features":
-      return [{ label: "Product", href: "/product" }, { label: titleOf(`features/${tail}`) ?? tail }];
+      return [{ label: "Today" }];
     case "architecture":
       return tail === "" ? [{ label: "System" }] : architecture(tail, titleOf);
     case "docs":
-      return tail === "" ? [{ label: "Library" }] : [{ label: "Library", href: "/docs" }, { label: titleOf(`docs/${tail}`) ?? tail }];
+      return tail === "" ? [{ label: "Documents" }] : [{ label: "Documents", href: "/docs" }, { label: titleOf(`docs/${tail}`) ?? tail }];
     case "items":
       return item(tail, titleOf);
     case "milestones":
@@ -46,9 +45,9 @@ function trailOf(root: string, tail: string, titleOf: TitleOf): Crumb[] {
     case "plans":
       return workSection("Plans", "/plans", tail, titleOf);
     case "board":
-      return [{ label: "Now" }, { label: "Board" }];
+      return [{ label: WORK }, { label: "Board" }];
     case "activity":
-      return [{ label: "Now" }, { label: "Shipped" }];
+      return [{ label: WORK }, { label: "Shipped" }];
     case "search":
       return [{ label: "Search" }];
     default:

@@ -184,7 +184,7 @@ function Model({ model }: { model: DomainModel }) {
       {related > DRAW_UP_TO ? <p className="mb-2 text-sm text-muted-foreground">Too many relations to draw; the list holds them all.</p> : null}
       <More rows={entities} limit={12}>
         {(shown) => (
-          <ul aria-label="Entities" className="slab divide-y">
+          <ul aria-label="Entities" className="rows divide-y">
             {shown.map((entity) => (
               <Row key={entity.symbol} entity={entity} relations={relations} />
             ))}

@@ -1,5 +1,5 @@
 ---
-type: plan
+type: document
 title: Block store for stone items
 status: draft
 created: 2026-11-12T17:09:56+00:00
@@ -7,6 +7,7 @@ generated: { by: claude-code, at: '2026-11-12T17:09:56+00:00' }
 description: Deferred design. Stone keeps items as compressed blocks in append-only chunks, with its own versioning, merge and graph.
 tags: [design, store, deferred]
 milestone: M-20
+kind: plan
 ---
 
 # Block store for stone items

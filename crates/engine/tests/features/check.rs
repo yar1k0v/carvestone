@@ -1,5 +1,7 @@
 //! Check: one pass over a whole store, through `Repo::check`.
 
+use carvestone_engine::Severity;
+
 use crate::support::Store;
 
 const INDEX: &str = "---\nokf_version: \"0.2\"\n---\n";
@@ -76,4 +78,108 @@ fn a_broken_link_and_a_bad_status_are_caught() {
     for path in ["stone/tasks/CS-1.md", "stone/tasks/CS-3.md"] {
         assert!(problems.iter().any(|p| p.path == path), "no problem for {path}");
     }
+}
+
+/// The problems of one rule on one file.
+fn of_rule<'a>(
+    problems: &'a [carvestone_engine::Problem],
+    rule: &str,
+    path: &str,
+) -> Vec<&'a carvestone_engine::Problem> {
+    problems.iter().filter(|p| p.rule == rule && p.path == path).collect()
+}
+
+#[test]
+fn an_old_type_name_in_a_format_3_store_is_flagged() {
+    let store = Store::new();
+    store.write("stone/config.yml", "project: t\ntask_prefix: CS\nformat: 3\n");
+    store.write(
+        "stone/plans/old.md",
+        "---\ntype: plan\ntitle: Old\nstatus: active\n---\n",
+    );
+    store.write(
+        "stone/plans/new.md",
+        "---\ntype: document\nkind: plan\ntitle: New\nstatus: active\n---\n",
+    );
+    let problems = store.repo().check().unwrap();
+    let old = of_rule(&problems, "type", "stone/plans/old.md");
+    assert!(old.iter().any(|p| p.message.contains("type: document")), "{problems:?}");
+    assert!(
+        of_rule(&problems, "type", "stone/plans/new.md").is_empty(),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_value_an_attribute_does_not_allow_is_a_warning() {
+    let store = Store::new();
+    store.write("stone/config.yml", "project: t\ntask_prefix: CS\nformat: 3\n");
+    store.write(
+        "stone/attrs/audience.md",
+        "---\ntype: attribute\ntitle: Audience\nvalues: [developers, owners]\n---\n",
+    );
+    store.write(
+        "stone/docs/bad.md",
+        "---\ntype: document\nkind: doc\ntitle: Bad\nattributes: [audience=bogus]\n---\n",
+    );
+    store.write(
+        "stone/docs/good.md",
+        "---\ntype: document\nkind: doc\ntitle: Good\nattributes: [audience=developers]\n---\n",
+    );
+    let problems = store.repo().check().unwrap();
+    let bad = of_rule(&problems, "attribute", "stone/docs/bad.md");
+    assert_eq!(bad.len(), 1, "{problems:?}");
+    assert!(matches!(bad[0].severity, Severity::Warning) && bad[0].message.contains("bogus"));
+    assert!(
+        of_rule(&problems, "attribute", "stone/docs/good.md").is_empty(),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_strict_template_warns_on_an_attribute_it_does_not_allow() {
+    let store = Store::new();
+    store.write("stone/config.yml", "project: t\ntask_prefix: CS\nformat: 3\n");
+    let template = |strict: &str| {
+        format!(
+            "---\ntype: template\ntitle: FRD\nstrict: {strict}\nallows: [owner]\nattributes: [audience=developers]\n---\n\n## Goal\n"
+        )
+    };
+    store.write("stone/templates/frd.md", &template("true"));
+    store.write(
+        "stone/docs/login.md",
+        "---\ntype: document\nkind: doc\ntitle: Login\ntemplate: frd\nattributes: [audience=developers, owner=me, colour=red]\n---\n",
+    );
+    let problems = store.repo().check().unwrap();
+    let found = of_rule(&problems, "template", "stone/docs/login.md");
+    assert_eq!(found.len(), 1, "{problems:?}");
+    assert!(matches!(found[0].severity, Severity::Warning) && found[0].message.contains("colour"));
+
+    store.write("stone/templates/frd.md", &template("false"));
+    let problems = store.repo().check().unwrap();
+    assert!(
+        of_rule(&problems, "template", "stone/docs/login.md").is_empty(),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_repeated_anchor_and_an_unknown_paragraph_target_are_caught() {
+    let store = Store::new();
+    store.write("stone/tasks/CS-1.md", "---\ntype: task\ntitle: T\nstatus: todo\n---\n");
+    store.write(
+        "stone/docs/spec.md",
+        "---\ntype: doc\ntitle: Spec\n---\n\nOne. <!-- ^ab12 CS-1 -->\n\nTwo. <!-- ^ab12 CS-99 -->\n",
+    );
+    let problems = store.repo().check().unwrap();
+    let twice = of_rule(&problems, "anchor", "stone/docs/spec.md");
+    assert!(
+        twice
+            .iter()
+            .any(|p| p.message.contains("^ab12") && p.message.contains("twice")),
+        "{problems:?}"
+    );
+    let unknown = of_rule(&problems, "para-link", "stone/docs/spec.md");
+    assert_eq!(unknown.len(), 1, "only CS-99 is unknown: {problems:?}");
+    assert!(unknown[0].message.contains("CS-99"), "{problems:?}");
 }

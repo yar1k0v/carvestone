@@ -14,7 +14,7 @@ function count(n: number, one: string, many: string): string {
 export function ServiceList({ services, hld, graph }: { services: Part[]; hld: Hld | undefined; graph: ArchGraph | undefined }) {
   const links = codeConnections(services, graph, writtenLinks(hld, graph));
   return (
-    <ul aria-label="Services" className="slab divide-y">
+    <ul aria-label="Services" className="rows divide-y">
       {services.map((part) => {
         const calls = links.filter((entry) => entry.from === part.id).length;
         const calledBy = links.filter((entry) => entry.to === part.id).length;

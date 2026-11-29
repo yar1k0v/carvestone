@@ -24,7 +24,13 @@ export function taskHref(id: string): string {
 
 /** Docs live in the docs site, tasks on the task page, everything else on the item page. */
 export function hrefFor(id: string, anchor?: string | null): string {
-  const base = id.startsWith("docs/") ? `/docs/${id.slice("docs/".length)}` : id.startsWith("tasks/") ? taskHref(id) : `/items/${id}`;
+  const base = id.startsWith("docs/")
+    ? `/docs/${id.slice("docs/".length)}`
+    : id.startsWith("plans/")
+      ? `/plans/${id.slice("plans/".length)}`
+      : id.startsWith("tasks/")
+        ? taskHref(id)
+        : `/items/${id}`;
   return anchor ? `${base}#${anchor}` : base;
 }
 

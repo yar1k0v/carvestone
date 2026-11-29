@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use carvestone_core::{Item, ItemType, doc_facts, lines};
+use carvestone_core::{DocKind, Item, ItemType, doc_facts, lines};
 use carvestone_graph::lang_of;
 use carvestone_store::{Config, Entry};
 use serde::Serialize;
@@ -346,7 +346,7 @@ impl<'a> Catalog<'a> {
             let id = entry.id.as_str();
             let targets = links_of(&context, entry, &[]).into_iter().map(|row| row.dst_item);
             catalog.links.insert(id, targets.collect());
-            if item.item_type() != Some(ItemType::Doc) {
+            if item.doc_kind() != Some(DocKind::Doc) {
                 continue;
             }
             let kind = kind_of(item);
@@ -513,9 +513,9 @@ impl<'a> Catalog<'a> {
             let Some(item) = entry.item.as_ref() else {
                 continue;
             };
-            let name = match item.item_type() {
-                Some(ItemType::Doc) => "doc",
-                Some(ItemType::Decision) => "decision",
+            let name = match (item.doc_kind(), item.item_type()) {
+                (Some(DocKind::Doc), _) => "doc",
+                (_, Some(ItemType::Decision)) => "decision",
                 _ => continue,
             };
             if skipped.contains(&entry.id.as_str()) || !(self.linked(feature, entry) || self.linked(entry, feature)) {

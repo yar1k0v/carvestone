@@ -1,5 +1,5 @@
 ---
-type: doc
+type: document
 title: Docs
 status: stable
 created: 2026-11-11
@@ -9,6 +9,7 @@ components: [arch/carvestone/stone/engine, arch/carvestone/stone/server, arch/ca
 links: [ADR-9, ADR-14, ADR-16]
 verified: [{ by: claude-code, at: '2026-11-28T13:37:40+00:00' }]
 level: feature
+kind: doc
 ---
 
 Stone keeps project docs as markdown files in `stone/docs/`, and serves them as a site.

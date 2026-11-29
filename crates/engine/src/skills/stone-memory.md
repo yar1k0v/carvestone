@@ -23,4 +23,4 @@ What one session learns should not be lost when it ends. Write it to the stone i
 - One fact per note, in plain words, with the file or id it is about.
 - Write facts you verified; label a guess as a guess.
 - Run `{stone} check` after writing.
-- At the end of a session: `{stone} session close --summary "..."`.
+- At the end of a session: `{stone} remember --kind episode "<summary>"`.

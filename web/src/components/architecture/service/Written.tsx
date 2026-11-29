@@ -138,7 +138,7 @@ function Differences({ rows }: { rows: Disagreement[] }) {
     <div id="disagreements" className="mt-4 scroll-mt-6">
       <h3 className="mb-1 font-semibold">Where the docs and the code disagree</h3>
       <p className="mb-2 text-sm text-muted-foreground">The code is taken as true.</p>
-      <ul aria-label="Disagreements" className="slab divide-y text-sm">
+      <ul aria-label="Disagreements" className="rows divide-y text-sm">
         {rows.map((row) => (
           <li key={`${row.side}:${row.what}:${row.evidence}`} className="flex flex-wrap items-baseline gap-x-2 px-3 py-2">
             <Flag>{row.side === "code" ? "In the code, not in the docs" : "In the docs, not in the code"}</Flag>

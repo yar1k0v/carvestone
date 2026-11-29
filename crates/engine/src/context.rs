@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use carvestone_core::{Item, ItemType};
+use carvestone_core::{DocKind, Item, ItemType};
 use carvestone_store::Entry;
 
 use crate::answer::{Answer, Level, PathItem};
@@ -19,7 +19,7 @@ use crate::code::CodeQuery;
 use crate::code_entries;
 use crate::create::today;
 use crate::ladder::{self, RungKind};
-use crate::links::{LinkContext, links_of};
+use crate::links::{LinkContext, LinkRow, links_of, paragraph_links};
 use crate::repo::{EngineError, Repo};
 use crate::resolve::Snapshot;
 use crate::search::{SearchQuery, content_words, search, words_of};
@@ -45,6 +45,8 @@ pub const ENTRY_POINTS: usize = 3;
 const PURPOSE_CHARS: usize = 120;
 /// The link kinds that lead from the anchor feature to its decisions.
 const DECISION_KINDS: [&str; 3] = ["links", "wikilink", "md"];
+/// Paragraph link targets a question's answer may add after the feature's extras.
+pub const PARA_LINKS: usize = 3;
 /// The line that tells a reader how to open any node of the map.
 const OPEN_RULE: &str =
     "Open any item with `stone get <id>` (one section: `stone get <id>#<section>`), a task with `stone brief <id>`.";
@@ -65,7 +67,7 @@ struct Candidates<'a>(BTreeMap<String, Candidate<'a>>);
 impl<'a> Candidates<'a> {
     /// Adds a store item; one without a level is left out. True when it has a level.
     fn add_entry(&mut self, snapshot: &Snapshot, entry: &'a Entry, score: f64) -> bool {
-        let Some(level) = entry.item.as_ref().and_then(ladder::rung_of).map(level_of) else {
+        let Some(level) = entry.item.as_ref().and_then(item_level) else {
             return false;
         };
         self.0
@@ -113,6 +115,18 @@ fn level_of(kind: RungKind) -> Level {
         RungKind::Arch => Level::Arch,
         RungKind::Work => Level::Work,
         RungKind::Code => Level::Code,
+    }
+}
+
+/// The level an item shows on. A plain document (a doc with no known `level`, see ADR-24) shows as a
+/// spec, so a question that matches it still reaches it; a reference has none.
+fn item_level(item: &Item) -> Option<Level> {
+    match ladder::rung_of(item) {
+        Some(kind) => Some(level_of(kind)),
+        None if item.item_type() == Some(ItemType::Document) && item.doc_kind() == Some(DocKind::Doc) => {
+            Some(Level::Spec)
+        }
+        None => None,
     }
 }
 
@@ -168,6 +182,7 @@ fn from_question(repo: &Repo, snapshot: &Snapshot, input: &str) -> Result<Answer
     if let Some(feature) = anchor {
         add_extras(repo, snapshot, feature, &question_words(input), &mut seen, &mut path);
     }
+    add_paragraph_targets(repo, snapshot, &mut seen, &mut path);
 
     let found = path.len();
     Ok(answer(repo, snapshot, input, anchor, path, found))
@@ -204,7 +219,8 @@ fn add_extras<'a>(
         below.extend(
             links_of(&context, feature, &[])
                 .iter()
-                .filter(|row| DECISION_KINDS.contains(&row.kind.as_str()))
+                // A paragraph's link to a decision counts here too; `down` adds those itself.
+                .filter(|row| DECISION_KINDS.contains(&row.kind.as_str()) || row.kind == "paragraph")
                 .filter_map(|row| snapshot.resolve(&row.dst_item).ok().map(|(entry, _)| entry))
                 .filter(|entry| entry.item.as_ref().and_then(ladder::rung_of) == Some(RungKind::Decision)),
         );
@@ -240,6 +256,80 @@ fn add_extras<'a>(
     }
 }
 
+/// The targets of the anchored paragraphs of the path's store items, in path order, at most
+/// [`PARA_LINKS`] and within [`PATH_ITEMS`]; one already on the path is skipped. A paragraph link
+/// was written on purpose, so it needs no word shared with the question.
+fn add_paragraph_targets<'a>(
+    repo: &Repo,
+    snapshot: &'a Snapshot,
+    seen: &mut HashSet<String>,
+    path: &mut Vec<(PathItem, Option<&'a Entry>)>,
+) {
+    let context = LinkContext::new(&repo.store.config);
+    let sources: Vec<&'a Entry> = path.iter().filter_map(|(_, entry)| *entry).collect();
+    let mut added = 0;
+    for source in sources {
+        let label = snapshot.label(source);
+        for row in paragraph_links(&context, source) {
+            if added == PARA_LINKS || path.len() >= PATH_ITEMS {
+                return;
+            }
+            let next = match paragraph_target(snapshot, &row) {
+                Some(Target::Code(id)) => seen
+                    .insert(id.clone())
+                    .then(|| (code_item(id, format!("linked from {label}#{}", row.src_anchor)), None)),
+                Some(Target::Item(entry)) => store_item(snapshot, entry)
+                    .filter(|_| seen.insert(entry.id.as_str().to_string()))
+                    .map(|item| (item, Some(entry))),
+                None => None,
+            };
+            if let Some(next) = next {
+                path.push(next);
+                added += 1;
+            }
+        }
+    }
+}
+
+/// Where one paragraph link row leads.
+enum Target<'a> {
+    Item(&'a Entry),
+    /// A code id as the path shows it: `path` or `path#Symbol`.
+    Code(String),
+}
+
+/// The target of a paragraph link row; none for one that resolves to nothing.
+fn paragraph_target<'a>(snapshot: &'a Snapshot, row: &LinkRow) -> Option<Target<'a>> {
+    match row.dst_item.strip_prefix("code:") {
+        Some(code) => Some(Target::Code(code.to_string())),
+        None => snapshot
+            .resolve(&row.dst_item)
+            .ok()
+            .map(|(entry, _)| Target::Item(entry)),
+    }
+}
+
+/// Adds the paragraph link targets of `source` to the candidates, each scoring `score`.
+fn add_paragraph_found<'a>(
+    repo: &Repo,
+    snapshot: &'a Snapshot,
+    source: &Entry,
+    score: f64,
+    found: &mut Candidates<'a>,
+) {
+    let context = LinkContext::new(&repo.store.config);
+    let label = snapshot.label(source);
+    for row in paragraph_links(&context, source) {
+        match paragraph_target(snapshot, &row) {
+            Some(Target::Code(id)) => found.add_code(id, format!("linked from {label}#{}", row.src_anchor), score),
+            Some(Target::Item(entry)) if entry.id != source.id => {
+                found.add_entry(snapshot, entry, score);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// An id: the item, the ladder above it and one hop down from its feature, ranked as one list.
 fn from_item<'a>(repo: &Repo, snapshot: &'a Snapshot, input: &str, entry: &'a Entry) -> Answer {
     let mut found = Candidates::default();
@@ -256,6 +346,10 @@ fn from_item<'a>(repo: &Repo, snapshot: &'a Snapshot, input: &str, entry: &'a En
         .and_then(|(_, c)| c.entry.map(|entry| (entry, c.score)));
     if let Some((feature, score)) = anchor {
         down(repo, snapshot, feature, score * DOWN_FACTOR, &mut found);
+    }
+    // The item's own paragraph links are one hop down from it; the feature's come with `down`.
+    if anchor.is_none_or(|(feature, _)| feature.id != entry.id) {
+        add_paragraph_found(repo, snapshot, entry, DOWN_FACTOR, &mut found);
     }
     let count = found.0.len();
     let path = pick(found);
@@ -422,6 +516,7 @@ fn down<'a>(repo: &Repo, snapshot: &'a Snapshot, anchor: &'a Entry, score: f64, 
             found.add_entry(snapshot, entry, score);
         }
     }
+    add_paragraph_found(repo, snapshot, anchor, score, found);
 
     for backlink in repo.backlinks(anchor.id.as_str(), None).unwrap_or_default() {
         if backlink.kind != "feature" {
@@ -431,10 +526,9 @@ fn down<'a>(repo: &Repo, snapshot: &'a Snapshot, anchor: &'a Entry, score: f64, 
             continue;
         };
         let open = entry.item.as_ref().is_some_and(|item| {
-            matches!(
-                item.item_type(),
-                Some(ItemType::Plan | ItemType::Milestone | ItemType::Task)
-            ) && !matches!(item.fields.status.as_deref(), Some("done" | "archived"))
+            (item.doc_kind() == Some(DocKind::Plan)
+                || matches!(item.item_type(), Some(ItemType::Milestone | ItemType::Task)))
+                && !matches!(item.fields.status.as_deref(), Some("done" | "archived"))
         });
         if open {
             found.add_entry(snapshot, entry, score);
@@ -465,7 +559,7 @@ fn down<'a>(repo: &Repo, snapshot: &'a Snapshot, anchor: &'a Entry, score: f64, 
 /// The path line of a store item on its rung; none for an item without a level.
 fn store_item(snapshot: &Snapshot, entry: &Entry) -> Option<PathItem> {
     let item = entry.item.as_ref()?;
-    let level = level_of(ladder::rung_of(item)?);
+    let level = item_level(item)?;
     let label = snapshot.label(entry);
     Some(PathItem {
         level,

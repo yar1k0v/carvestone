@@ -1,5 +1,5 @@
 ---
-type: doc
+type: document
 title: Code graph
 status: stable
 created: 2026-11-11
@@ -9,6 +9,7 @@ components: [arch/carvestone/stone/graph, arch/carvestone/stone/search-index, ar
 links: [ADR-11, ADR-17]
 verified: [{ by: claude-code, at: '2026-11-28T13:37:39+00:00' }]
 level: feature
+kind: doc
 ---
 
 Stone indexes your source into a graph of symbols and edges, and answers questions about it in a few lines.

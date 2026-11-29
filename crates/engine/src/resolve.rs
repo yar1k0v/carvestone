@@ -1,12 +1,12 @@
 //! Turning what a person types into an entry: ids, anchors, did-you-mean.
 
-use carvestone_core::{IdScheme, Section, sections};
+use carvestone_core::{IdScheme, Section, paragraphs, sections};
 use carvestone_store::Entry;
 
 use crate::repo::EngineError;
 
 /// The store folders an item id can start with.
-const FOLDERS: [&str; 8] = [
+const FOLDERS: [&str; 10] = [
     "docs",
     "plans",
     "tasks",
@@ -15,6 +15,8 @@ const FOLDERS: [&str; 8] = [
     "refs",
     "arch",
     "mem",
+    "attrs",
+    "templates",
 ];
 
 #[derive(Debug)]
@@ -49,7 +51,12 @@ impl Snapshot {
         }
     }
 
+    /// A heading section, or a paragraph when `anchor` is a paragraph anchor (`^k3f9`): then the
+    /// section covers the paragraph's lines, at level 0, titled with its first words.
     pub fn find_section(&self, entry: &Entry, anchor: &str) -> Result<Section, EngineError> {
+        if anchor.starts_with('^') {
+            return self.find_paragraph(entry, anchor);
+        }
         let found = entry
             .item
             .as_ref()
@@ -62,6 +69,32 @@ impl Snapshot {
                 id: self.label(entry),
                 anchor: anchor.to_string(),
                 anchors: found.into_iter().map(|s| s.anchor).collect(),
+            }),
+        }
+    }
+
+    fn find_paragraph(&self, entry: &Entry, anchor: &str) -> Result<Section, EngineError> {
+        let found = entry
+            .item
+            .as_ref()
+            .map(|item| paragraphs(&item.body, item.body_line))
+            .unwrap_or_default();
+        let wanted = anchor.trim().to_lowercase();
+        let hit = found
+            .iter()
+            .find(|p| p.anchor.as_ref().is_some_and(|a| a.anchor == wanted));
+        match hit {
+            Some(p) => Ok(Section {
+                anchor: wanted,
+                title: p.title.clone(),
+                level: 0,
+                start_line: p.start_line,
+                end_line: p.end_line,
+            }),
+            None => Err(EngineError::NoSection {
+                id: self.label(entry),
+                anchor: anchor.to_string(),
+                anchors: found.into_iter().filter_map(|p| p.anchor.map(|a| a.anchor)).collect(),
             }),
         }
     }

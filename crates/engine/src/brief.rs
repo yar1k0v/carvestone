@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use carvestone_core::{ItemType, Section, section_text, sections};
+use carvestone_core::{ItemType, Section, paragraphs, section_text, sections, strip_anchors};
 use carvestone_store::Entry;
 use serde::Serialize;
 
@@ -34,6 +34,8 @@ const PRECEDENTS_SHOWN: usize = 3;
 const PRECEDENTS_SHOWN_ITEM: usize = 5;
 /// Finished tasks asked for per component before the word filter picks the ones shown.
 const FINISHED_CANDIDATES: usize = 50;
+/// Paragraphs of other items that link to a task, printed whole in its brief.
+const PARAGRAPH_SOURCES: usize = 3;
 /// Characters of the one purpose line a business or product rung keeps in the critical ladder.
 const FAR_LINE_CHARS: usize = 70;
 /// Characters of each purpose line a feature, spec or work rung keeps in the critical ladder.
@@ -44,8 +46,9 @@ const TASK_SECTIONS: [(&str, &str); 3] = [
     ("acceptance-criteria", "Acceptance criteria"),
     ("plan", "Plan"),
 ];
-/// The relation kinds that make a target a linked item of the task.
-const LINK_KINDS: [&str; 3] = ["links", "components", "wikilink"];
+/// The relation kinds that make a target a linked item of the task; `paragraph` is a link from one
+/// paragraph's anchor comment.
+const LINK_KINDS: [&str; 4] = ["links", "components", "wikilink", "paragraph"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Brief {
@@ -73,6 +76,8 @@ pub fn brief(repo: &Repo, task: &str) -> Result<Brief, EngineError> {
         part.heading = Some("Links:".to_string());
         parts.push(part);
     }
+    parts.extend(paragraph_part(repo, &snapshot, entry));
+    parts.extend(paragraph_sources(repo, &snapshot, entry, &linked));
     for link in &linked {
         // A rung of the ladder is already printed with its purpose.
         let on_ladder = link
@@ -142,6 +147,7 @@ fn item_brief(repo: &Repo, snapshot: &Snapshot, entry: &Entry) -> Result<Brief, 
         part.heading = Some("Links:".to_string());
         parts.push(part);
     }
+    parts.extend(paragraph_part(repo, snapshot, entry));
 
     let (sources, source_labels) = backlink_lines(repo, snapshot, entry);
     if !sources.is_empty() {
@@ -275,7 +281,12 @@ fn backlink_lines(repo: &Repo, snapshot: &Snapshot, entry: &Entry) -> (Vec<Strin
             continue;
         }
         let label = snapshot.label(source);
-        let line = item_line(&label, source);
+        // A link from one paragraph names the paragraph, so the reader opens only that.
+        let shown = match link.anchor.as_deref() {
+            Some(anchor) if anchor.starts_with('^') => format!("{label}#{anchor}"),
+            _ => label.clone(),
+        };
+        let line = item_line(&shown, source);
         if is_task(source) {
             tasks.push((label, line));
         } else {
@@ -385,49 +396,121 @@ fn targets_part(repo: &Repo, item: &carvestone_core::Item) -> Option<Part> {
             lines.push(format!("{target}  (new)"));
             continue;
         }
-        let path = path_of(&target).to_string();
-        let found = outlines.entry(path.clone()).or_insert_with(|| {
-            let query = CodeQuery {
-                target: path.clone(),
-                ..CodeQuery::default()
-            };
-            outline(repo, &query).ok().map(|found| found.entries)
-        });
-        let Some(entries) = found else {
-            // A file on disk that the code graph does not hold (a doc, a manifest) is not judged,
-            // as the ready check does not judge it.
-            if !repo.store.layout.root.join(&path).is_file() {
-                lines.push(format!("{target}  not found"));
-            }
-            continue;
-        };
-        let symbol = target.split_once('#').map_or("", |(_, symbol)| symbol);
-        // A bare name must not pick the first of several entries; a `Type::method` target is
-        // compared with the qualified name, which holds the type with the method.
-        let mut matches: Vec<&OutlineEntry> = if symbol.contains("::") {
-            let tail = format!("::{symbol}");
-            entries
-                .iter()
-                .filter(|entry| entry.qname == symbol || entry.qname.ends_with(&tail))
-                .collect()
-        } else {
-            entries.iter().filter(|entry| entry.name == symbol).collect()
-        };
-        matches.sort_by_key(|entry| entry.lines[0]);
-        lines.push(match matches.as_slice() {
-            [] => format!("{target}  not found"),
-            [only] => format!("{target}  {}", range(only)),
-            many => {
-                let ranges: Vec<String> = many.iter().map(|entry| range(entry)).collect();
-                format!("{target}  ambiguous, {} matches: {}", many.len(), ranges.join(", "))
-            }
-        });
+        lines.extend(target_line(repo, &mut outlines, &target));
     }
     if lines.is_empty() {
         return None;
     }
     let mut part = Part::critical("plan targets", lines);
     part.heading = Some("Plan targets:".to_string());
+    Some(part)
+}
+
+/// One code target (`path` or `path#Symbol`) with the line range the outline gives it, or
+/// `not found` / `ambiguous`. A file on disk that the code graph does not hold (a doc, a
+/// manifest) is not judged, as the ready check does not judge it: `None`. A bare path that the
+/// graph holds is printed as it is.
+fn target_line(repo: &Repo, outlines: &mut HashMap<String, Option<Vec<OutlineEntry>>>, target: &str) -> Option<String> {
+    let path = path_of(target).to_string();
+    let found = outlines.entry(path.clone()).or_insert_with(|| {
+        let query = CodeQuery {
+            target: path.clone(),
+            ..CodeQuery::default()
+        };
+        outline(repo, &query).ok().map(|found| found.entries)
+    });
+    let Some(entries) = found else {
+        return (!repo.store.layout.root.join(&path).is_file()).then(|| format!("{target}  not found"));
+    };
+    let Some((_, symbol)) = target.split_once('#') else {
+        return Some(target.to_string());
+    };
+    // A bare name must not pick the first of several entries; a `Type::method` target is
+    // compared with the qualified name, which holds the type with the method.
+    let mut matches: Vec<&OutlineEntry> = if symbol.contains("::") {
+        let tail = format!("::{symbol}");
+        entries
+            .iter()
+            .filter(|entry| entry.qname == symbol || entry.qname.ends_with(&tail))
+            .collect()
+    } else {
+        entries.iter().filter(|entry| entry.name == symbol).collect()
+    };
+    matches.sort_by_key(|entry| entry.lines[0]);
+    Some(match matches.as_slice() {
+        [] => format!("{target}  not found"),
+        [only] => format!("{target}  {}", range(only)),
+        many => {
+            let ranges: Vec<String> = many.iter().map(|entry| range(entry)).collect();
+            format!("{target}  ambiguous, {} matches: {}", many.len(), ranges.join(", "))
+        }
+    })
+}
+
+/// The paragraphs of other items that link to the task, at most [`PARAGRAPH_SOURCES`], each as its
+/// own part: `<label>#^id:` and the paragraph's text without its anchor comment.
+/// A paragraph inside a section the brief already prints through `linked` is not printed again.
+fn paragraph_sources(repo: &Repo, snapshot: &Snapshot, entry: &Entry, linked: &[Linked]) -> Vec<Part> {
+    let found = repo.backlinks(entry.id.as_str(), None).unwrap_or_default();
+    let mut seen = HashSet::new();
+    let mut parts = Vec::new();
+    for link in found {
+        let Some(anchor) = link.anchor.filter(|anchor| anchor.starts_with('^')) else {
+            continue;
+        };
+        if parts.len() == PARAGRAPH_SOURCES || !seen.insert((link.id.clone(), anchor.clone())) {
+            continue;
+        }
+        let Ok((source, _)) = snapshot.resolve(&link.id) else {
+            continue;
+        };
+        let (Some(item), Ok(section)) = (source.item.as_ref(), snapshot.find_section(source, &anchor)) else {
+            continue;
+        };
+        let printed = linked
+            .iter()
+            .filter(|link| link.target.is_some_and(|target| target.id == source.id))
+            .filter_map(|link| shown_section(snapshot, link))
+            .any(|shown| shown.start_line <= section.start_line && section.end_line <= shown.end_line);
+        if printed {
+            continue;
+        }
+        let lines: Vec<String> = text_lines(section_text(&item.body, item.body_line, &section))
+            .into_iter()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let name = format!("{}#{anchor}", snapshot.label(source));
+        parts.push(Part::optional(&name, Some(&format!("{name}:")), lines));
+    }
+    parts
+}
+
+/// One line per anchored paragraph of the item: `<label>#^id  <first words>: <targets>`, then one
+/// indented line per code target with its range (see [`target_line`]). None without anchors.
+fn paragraph_part(repo: &Repo, snapshot: &Snapshot, entry: &Entry) -> Option<Part> {
+    let item = entry.item.as_ref()?;
+    let label = snapshot.label(entry);
+    let mut outlines = HashMap::new();
+    let mut lines = Vec::new();
+    for para in paragraphs(&item.body, item.body_line) {
+        let Some(anchor) = para.anchor.filter(|anchor| !anchor.targets.is_empty()) else {
+            continue;
+        };
+        lines.push(format!(
+            "{label}#{}  {}  links {}",
+            anchor.anchor,
+            para.title,
+            anchor.targets.join(", ")
+        ));
+        for code in anchor.targets.iter().filter_map(|target| target.strip_prefix("code:")) {
+            lines.extend(target_line(repo, &mut outlines, code).map(|line| format!("  {line}")));
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let mut part = Part::critical("paragraph links", lines);
+    part.heading = Some("Paragraph links:".to_string());
     Some(part)
 }
 
@@ -439,8 +522,9 @@ fn range(entry: &OutlineEntry) -> String {
     }
 }
 
+/// The lines of a text, each without its anchor comment.
 fn text_lines(text: &str) -> Vec<String> {
-    text.trim_end().lines().map(str::to_string).collect()
+    text.trim_end().lines().map(strip_anchors).collect()
 }
 
 /// The ladder as parts. Feature, spec and work rungs stay in the critical part, each line cut to
@@ -507,6 +591,17 @@ fn short_line(line: &str, limit: usize) -> String {
     let cut: String = line.chars().take(limit).collect();
     let end = cut.rfind(' ').unwrap_or(cut.len());
     format!("{}...", cut[..end].trim_end_matches([',', ';', ':', '.']))
+}
+
+/// The section [`section_part`] prints for a link, when it prints one.
+fn shown_section(snapshot: &Snapshot, link: &Linked) -> Option<Section> {
+    let target = link.target?;
+    let item = target.item.as_ref()?;
+    match &link.anchor {
+        Some(anchor) => snapshot.find_section(target, anchor).ok(),
+        None if item.item_type() == Some(ItemType::Decision) => snapshot.find_section(target, "decision").ok(),
+        None => None,
+    }
 }
 
 /// The text of the section a link names. A link without an anchor gives the `decision` section of a

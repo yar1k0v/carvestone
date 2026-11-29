@@ -281,7 +281,7 @@ pub(crate) async fn arch(State(state): State<AppState>) -> Result<Json<ArchGraph
     Ok(Json(run(&state, |repo| arch_graph(&repo)).await?))
 }
 
-/// The docs as a library: what each is, what it says and when it changed.
+/// Every document as a library, plans and references too: what each is, what it says and when it changed.
 pub(crate) async fn docs(State(state): State<AppState>) -> Result<Json<Vec<DocRow>>, ApiError> {
     Ok(Json(run(&state, |repo| docs_list::docs(&repo)).await?))
 }

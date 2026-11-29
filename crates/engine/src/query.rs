@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use carvestone_core::{Checkbox, IdScheme, Item, ItemType, Section, Trust, checkboxes, section_text, sections, trust};
+use carvestone_core::{
+    Checkbox, DocKind, IdScheme, Item, ItemType, Section, Trust, checkboxes, section_text, sections, trust,
+};
 use serde::Serialize;
 
 use crate::arch_graph::{ComponentEdge, component_edges_in, is_arch};
@@ -27,6 +29,20 @@ pub struct ListFilter {
     pub changed_files: bool,
     /// Only items whose status is not `done` or `archived`; an item without a status stays in.
     pub open: bool,
+    /// Only documents that carry every one of these attributes, as (name, value); see `Item::has_attribute`.
+    pub attrs: Vec<(String, String)>,
+}
+
+/// One attribute item: its name, the values it allows and the store it lives in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttributeRow {
+    pub id: String,
+    /// The last segment of the id, which documents name it by.
+    pub name: String,
+    /// `project` for the project store, `user` for the shared store.
+    pub level: &'static str,
+    pub title: Option<String>,
+    pub values: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -123,6 +139,11 @@ pub struct ItemView {
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<ComponentEdge>>", optional))]
     pub code_dependencies: Vec<ComponentEdge>,
     pub backlinks: Vec<Backlink>,
+    /// The links the item itself writes, from the index, in file order; left out when none. A
+    /// paragraph's links carry its anchor (`^id`) in `from`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<OutLink>>", optional))]
+    pub links: Vec<OutLink>,
     /// A task's files from its `Refs` commits and, in progress, its working changes; left out when none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<ChangedFile>>", optional))]
@@ -247,6 +268,21 @@ pub struct Backlink {
     pub kind: String,
 }
 
+/// A link the item writes, from the index: its target and where in the item it starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct OutLink {
+    /// The target: a store id, `code:<name>` for code, or the text as written when it parses as
+    /// neither.
+    pub id: String,
+    /// The target's section, when the link names one.
+    pub anchor: Option<String>,
+    /// The section the link sits in, or `^id` for an anchored paragraph; `null` for the lead.
+    pub from: Option<String>,
+    pub line: u32,
+    pub kind: String,
+}
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SectionView {
@@ -287,7 +323,29 @@ pub enum GetResult {
     Code(CodeView),
 }
 
-const TYPE_NAMES: &str = "doc, plan, task, milestone, decision, reference, system, container, component";
+const TYPE_NAMES: &str =
+    "document, doc, plan, task, milestone, decision, reference, system, container, component, attribute";
+
+/// The order `list` shows types in: docs and plans first, references after decisions, as before
+/// the three became one document type.
+const LIST_ORDER: [&str; 9] = [
+    "doc",
+    "plan",
+    "task",
+    "milestone",
+    "decision",
+    "reference",
+    "system",
+    "container",
+    "component",
+];
+
+fn list_rank(label: &str) -> usize {
+    LIST_ORDER
+        .iter()
+        .position(|known| *known == label)
+        .unwrap_or(LIST_ORDER.len())
+}
 
 /// The id text when `text` parses as an id, else the lowercased text.
 fn canon(scheme: &IdScheme, text: &str) -> String {
@@ -325,7 +383,7 @@ impl Repo {
     pub fn list(&self, filter: &ListFilter) -> Result<Vec<ListRow>, EngineError> {
         let wanted_type = match &filter.item_type {
             Some(name) => Some(
-                ItemType::from_name(name)
+                ItemType::from_label(name)
                     .ok_or_else(|| EngineError::Invalid(format!("unknown type `{name}`; one of {TYPE_NAMES}")))?,
             ),
             None => None,
@@ -369,15 +427,18 @@ impl Repo {
             })
             .collect();
 
-        let mut rows: Vec<(ItemType, u32, ListRow)> = Vec::new();
+        let mut rows: Vec<(usize, u32, ListRow)> = Vec::new();
         for entry in &snapshot.entries {
             let Some(item) = &entry.item else { continue };
             let Some(ty) = item.item_type() else { continue };
             let f = &item.fields;
-            if wanted_type.is_some_and(|w| w != ty) {
+            if wanted_type.is_some_and(|(w, kind)| w != ty || kind.is_some_and(|k| item.doc_kind() != Some(k))) {
                 continue;
             }
             if stale.as_ref().is_some_and(|ids| !ids.contains(entry.id.as_str())) {
+                continue;
+            }
+            if !filter.attrs.iter().all(|(name, value)| item.has_attribute(name, value)) {
                 continue;
             }
             if let Some(wanted) = &statuses
@@ -430,13 +491,13 @@ impl Repo {
                 Vec::new()
             };
             rows.push((
-                ty,
+                list_rank(item.type_label()),
                 number,
                 ListRow {
                     id: entry.id.as_str().to_string(),
                     short: scheme.short(&entry.id),
                     path: entry.path.clone(),
-                    type_name: ty.as_str().to_string(),
+                    type_name: item.type_label().to_string(),
                     status: f.status.clone(),
                     priority: f.priority.clone(),
                     order: f.order.as_deref().and_then(|text| text.trim().parse().ok()),
@@ -449,7 +510,7 @@ impl Repo {
                     depends_on: f.depends_on.clone(),
                     components: f.components.clone(),
                     links: f.links.clone(),
-                    created: if is_task || ty == ItemType::Plan {
+                    created: if is_task || item.doc_kind() == Some(DocKind::Plan) {
                         f.created.clone()
                     } else {
                         None
@@ -462,6 +523,34 @@ impl Repo {
         }
         rows.sort_by(|a, b| (a.0, a.1, &a.2.path).cmp(&(b.0, b.1, &b.2.path)));
         Ok(rows.into_iter().map(|(_, _, row)| row).collect())
+    }
+
+    /// The attribute items of this store, by id. A store is the user level when it is the shared
+    /// memory store (`project: memory`, `task_prefix: MEM`), else the project level.
+    pub fn attributes(&self) -> Result<Vec<AttributeRow>, EngineError> {
+        let config = &self.store.config;
+        let level = if config.project == "memory" && config.task_prefix == "MEM" {
+            "user"
+        } else {
+            "project"
+        };
+        let snapshot = self.snapshot()?;
+        let mut rows: Vec<AttributeRow> = snapshot
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                let item = entry.item.as_ref()?;
+                (item.item_type() == Some(ItemType::Attribute)).then(|| AttributeRow {
+                    id: entry.id.as_str().to_string(),
+                    name: entry.id.as_str().rsplit('/').next().unwrap_or_default().to_string(),
+                    level,
+                    title: item.fields.title.clone(),
+                    values: item.fields.values.clone(),
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(rows)
     }
 
     /// The etag of the item file `input` names, as it is on disk now.
@@ -548,6 +637,7 @@ impl Repo {
                 } else {
                     Vec::new()
                 };
+                let links = if indexed { self.links_from(&id)? } else { Vec::new() };
                 let code_dependencies = if indexed && is_arch(item.item_type()) {
                     let index = self.index()?;
                     component_edges_in(&snapshot, index.conn())?
@@ -575,6 +665,7 @@ impl Repo {
                 let is_task = item.item_type() == Some(ItemType::Task);
                 Ok(GetResult::Item(Box::new(ItemView {
                     backlinks,
+                    links,
                     code_dependencies,
                     changed_files,
                     criteria: if is_task { task_criteria(item) } else { Vec::new() },
@@ -584,7 +675,7 @@ impl Repo {
                     id,
                     short,
                     path,
-                    type_name: item.type_name.clone().unwrap_or_default(),
+                    type_name: item.type_label().to_string(),
                     trust: trust(&item.fields.verified),
                     fields,
                     sections: sections(&item.body, item.body_line),
@@ -700,6 +791,27 @@ impl Repo {
                 id: row.get(0)?,
                 anchor: (!src_anchor.is_empty()).then_some(src_anchor),
                 path: row.get(2)?,
+                line: row.get(3)?,
+                kind: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The links `id` writes, in file order.
+    pub(crate) fn links_from(&self, id: &str) -> Result<Vec<OutLink>, EngineError> {
+        let index = self.index()?;
+        let mut stmt = index.conn().prepare(
+            "SELECT dst_item, dst_anchor, src_anchor, line, kind FROM links \
+             WHERE src_item = ?1 ORDER BY line, dst_item",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![id], |row| {
+            let anchor: Option<String> = row.get(1)?;
+            let from: String = row.get(2)?;
+            Ok(OutLink {
+                id: row.get(0)?,
+                anchor: anchor.filter(|a| !a.is_empty()),
+                from: (!from.is_empty()).then_some(from),
                 line: row.get(3)?,
                 kind: row.get(4)?,
             })

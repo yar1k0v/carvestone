@@ -321,7 +321,7 @@ fn related(
                     tasks.insert(snapshot.label(entry));
                 }
             }
-            Some(ItemType::Doc | ItemType::Plan | ItemType::Decision | ItemType::Reference) => {
+            Some(ItemType::Document | ItemType::Decision) => {
                 if covers_component || code_linked.contains(entry.id.as_str()) {
                     docs.insert(snapshot.label(entry));
                 }

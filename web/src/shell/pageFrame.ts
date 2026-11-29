@@ -1,4 +1,5 @@
-import { createContext, useContext, useLayoutEffect } from "react";
+import { type ReactNode, createContext, useContext, useLayoutEffect } from "react";
+import { createPortal } from "react-dom";
 
 export interface OutlineEntry {
   /** The element id of the heading, without `#`. */
@@ -22,6 +23,15 @@ export interface FrameSetters {
 }
 
 export const FrameContext = createContext<FrameSetters>({ outline: () => {}, crumbs: () => {}, wide: () => {} });
+
+/** The place under "On this page" in the right column; `null` where the screen has no right column. */
+export const AsideContext = createContext<HTMLElement | null>(null);
+
+/** Puts `children` in the right column under "On this page", or leaves them where they stand when there is none. */
+export function PageAside({ children }: { children: ReactNode }): ReactNode {
+  const slot = useContext(AsideContext);
+  return slot === null ? children : createPortal(children, slot);
+}
 
 /** Fills "On this page" while the calling page is on show. Give each heading the same `id`. */
 export function useOutline(entries: OutlineEntry[]): void {

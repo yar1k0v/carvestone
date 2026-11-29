@@ -1,5 +1,5 @@
 ---
-type: doc
+type: document
 title: Architecture
 status: stable
 created: 2026-11-11
@@ -9,6 +9,7 @@ components: [arch/carvestone/stone/engine, arch/carvestone/stone/graph, arch/car
 links: [ADR-8, ADR-13, ADR-17, ADR-18, ADR-20]
 verified: [{ by: claude-code, at: '2026-11-28T13:37:38+00:00' }]
 level: feature
+kind: doc
 ---
 
 Stone holds the design as one file per system, container and component in `stone/arch/`, and draws C4 levels 1 to 3 from them.

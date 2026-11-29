@@ -1,5 +1,5 @@
 ---
-type: plan
+type: document
 title: M-1 store and CLI requirements
 description: What `stone` does at the end of M-1, as checkable behaviour. Serves CS-2 to CS-7.
 status: done
@@ -7,6 +7,7 @@ milestone: M-1
 links: [CS-2, CS-3, CS-4, CS-5, CS-6, CS-7, ADR-3, ADR-4, ADR-5, ADR-10]
 created: 2026-10-23
 generated: { by: 'claude-code', at: 2026-10-23 }
+kind: plan
 ---
 
 ## Summary

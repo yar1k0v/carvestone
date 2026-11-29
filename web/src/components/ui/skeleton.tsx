@@ -20,7 +20,7 @@ export function Loading({ lines = 3, label = "Loading...", className }: { lines?
 /** Rows of a list still on its way. */
 export function LoadingRows({ rows = 5, label = "Loading..." }: { rows?: number; label?: string }) {
   return (
-    <div className="slab divide-y" aria-busy="true">
+    <div className="rows divide-y" aria-busy="true">
       <span className="sr-only">{label}</span>
       {Array.from({ length: rows }, (_, at) => (
         <div key={at} className="flex items-center gap-4 px-4 py-3.5">

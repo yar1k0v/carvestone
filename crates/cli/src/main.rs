@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use lean::Detail;
 
+use carvestone_core::ItemType;
 use carvestone_engine::agent_block::{self, AgentBlock};
 use carvestone_engine::answer;
 use carvestone_engine::arch_c4 as c4;
@@ -32,10 +33,11 @@ use carvestone_engine::history::{self, HistoryOpts};
 use carvestone_engine::memory::{self, NewMemory};
 use carvestone_engine::memory_recall::{self, Recall, RecallQuery, Recalled};
 use carvestone_engine::merge;
+use carvestone_engine::migrate::Migrated;
 use carvestone_engine::precedents::{self, Lookup, Precedents};
 use carvestone_engine::project_map::ProjectMap;
 use carvestone_engine::project_tree::render_tree;
-use carvestone_engine::query::{Backlink, GetResult, ListFilter, ListRow, libraries_note};
+use carvestone_engine::query::{AttributeRow, Backlink, GetResult, ListFilter, ListRow, libraries_note};
 use carvestone_engine::remove::Removed;
 use carvestone_engine::rename::Renamed;
 use carvestone_engine::renumber::Renumbered;
@@ -58,7 +60,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     name = "stone",
     version = concat!(env!("CARGO_PKG_VERSION"), env!("STONE_BUILD")),
     about = "Planning and knowledge store for humans and AI agents",
-    after_help = "For agents: context, brief, get, search and code to read; new, edit and link to write; remember, recall and session for memory; skills install for harness skills. The other commands are for people."
+    after_help = "For agents: context, brief, get, search and code to read; new, edit and link to write; remember and recall for memory; skills install for harness skills. The other commands are for people."
 )]
 struct Cli {
     /// Repository root (default: STONE_ROOT, else discovered from the current directory).
@@ -261,7 +263,11 @@ enum Command {
     New(NewArgs),
     /// Change fields or sections of an item.
     Edit(EditArgs),
-    /// Add targets to an item's links.
+    /// Add targets to an item's links. With `<doc>#<section>/<n>`, `<doc>#/<n>` (before the first
+    /// heading), `<doc>#<section>` (its only paragraph) or `<doc>#^<id>`, the link starts from one
+    /// paragraph: stone writes `<!-- ^<id> <targets> -->` on it once and adds targets to it after.
+    /// A target is an item (`id#anchor` too), a milestone, tasks, `code:<file or symbol>` or a bare
+    /// code file or symbol.
     Link {
         from: String,
         #[arg(required = true)]
@@ -320,6 +326,12 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Rewrite an older store into the current format: doc, plan and reference become `type: document` with the old type in `kind`; ids and folders stay.
+    Migrate {
+        /// List the files that would change and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Serve the read-only MCP tools (search, get, list, code, context) on stdin and stdout, for clients that cannot run a shell.
     Mcp,
     /// Serve the local web site and its JSON API.
@@ -352,9 +364,9 @@ enum Command {
     },
     /// Write a lesson into the shared memory store; first shows the closest memories and writes only with --new or --update.
     Remember {
-        /// The lesson; its first line is the title.
+        /// The lesson, or with --kind episode the summary of the session; its first line is the title.
         text: String,
-        #[arg(long, default_value = "fact", value_parser = ["fact", "rule"])]
+        #[arg(long, default_value = "fact", value_parser = ["fact", "rule", "episode"])]
         kind: String,
         /// convention, gotcha, command, fix, preference or decision-candidate.
         #[arg(long)]
@@ -400,11 +412,6 @@ enum Command {
     },
     /// Forget a memory: writes a tombstone; the memory's file stays.
     Forget { id: String },
-    /// Session summaries in the shared memory store.
-    Session {
-        #[command(subcommand)]
-        command: SessionCommand,
-    },
     /// Install this stone on PATH, copy it into the repo, or show which stone runs.
     #[command(name = "self")]
     SelfCmd {
@@ -436,34 +443,6 @@ enum HookCommand {
     // `<harness> <event>`: answer the hook JSON on stdin.
     #[command(external_subcommand)]
     Run(Vec<String>),
-}
-
-#[derive(Subcommand)]
-enum SessionCommand {
-    /// Write the summary of this session into the shared memory store; it is never rewritten.
-    Close {
-        #[arg(long)]
-        summary: String,
-        #[arg(long)]
-        decisions: Option<String>,
-        #[arg(long)]
-        notes: Option<String>,
-        /// Open questions.
-        #[arg(long)]
-        open: Option<String>,
-        /// The harness, such as codex or pi; default: STONE_AGENT, else claude-code under Claude Code.
-        #[arg(long)]
-        harness: Option<String>,
-    },
-    /// List session summaries, newest first.
-    List {
-        /// Only sessions from this day on (YYYY-MM-DD).
-        #[arg(long)]
-        since: Option<String>,
-        /// The project; default: the current one.
-        #[arg(long)]
-        project: Option<String>,
-    },
 }
 
 #[derive(Subcommand)]
@@ -579,7 +558,7 @@ enum TaskCommand {
 
 #[derive(Args)]
 struct NewArgs {
-    /// doc, plan, task, milestone, decision, reference, system, container or component.
+    /// document, task, milestone, decision, system, container, component, attribute or template; doc, plan and reference make a document of that kind.
     item_type: String,
     #[arg(long, allow_hyphen_values = true, required_unless_present = "from")]
     title: Option<String>,
@@ -603,6 +582,12 @@ struct NewArgs {
     /// Print the file and write nothing.
     #[arg(long)]
     dry_run: bool,
+    /// Create an attribute at user level, in the shared store (STONE_MEMORY, else ~/.stone/memory), not in this project.
+    #[arg(long)]
+    user: bool,
+    /// Make a document from this template (its name or title): its sections and default attributes, and `template: <name>`.
+    #[arg(long, value_name = "NAME")]
+    template: Option<String>,
 }
 
 /// The request `stone new` sends: from the flags alone, or from a markdown file the flags then adjust.
@@ -635,6 +620,9 @@ fn new_request(args: NewArgs) -> anyhow::Result<NewItem> {
     }
     req.set
         .extend(args.set.into_iter().map(|(key, value)| (key, SetValue::from(value))));
+    if let Some(template) = args.template {
+        req.set.push(("template".to_string(), SetValue::from(template)));
+    }
     req.links.extend(args.link);
     req.sections = args.section.zip(args.text).into_iter().collect();
     Ok(req)
@@ -699,6 +687,9 @@ struct ListArgs {
     /// With --json: add the paths each task changed (reads git history).
     #[arg(long)]
     changed_files: bool,
+    /// Only documents with this attribute as name=value, e.g. kind=notes; repeat for more, all must match.
+    #[arg(long, value_parser = parse_assignment, value_name = "NAME=VALUE")]
+    attr: Vec<(String, String)>,
     /// Cut the answer to about this many tokens (chars / 4); whole lines, first lines kept.
     #[arg(long)]
     budget: Option<usize>,
@@ -1243,6 +1234,25 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 print!("{}", answer::render(&found, budget.or_else(stone_budget_env)));
             }
         }
+        Command::List(args)
+            if args
+                .item_type
+                .as_deref()
+                .and_then(ItemType::from_label)
+                .is_some_and(|(ty, _)| ty == ItemType::Attribute) =>
+        {
+            let mut rows = repo.attributes()?;
+            match memory::open() {
+                Ok(bank) => rows.extend(bank.attributes()?),
+                Err(err) => eprintln!("warning: user-level attributes left out: {err}"),
+            }
+            if rows.is_empty() && !cli.json {
+                println!("no items match");
+            } else {
+                let text = render_attributes(&rows, cli.json)?;
+                print!("{}", lean::fit_lines(if cli.json { None } else { args.budget }, &text));
+            }
+        }
         Command::List(args) => {
             let filter = ListFilter {
                 item_type: args.item_type,
@@ -1253,6 +1263,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 stale: args.stale,
                 changed_files: cli.json && args.changed_files,
                 open: args.open,
+                attrs: args.attr,
             };
             let (type_known, status_known) = (filter.item_type.is_some(), filter.status.is_some());
             let rows = repo.list(&filter)?;
@@ -1330,8 +1341,17 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Arch { command } => print!("{}", run_arch(&repo, &command, cli.json)?),
         Command::New(args) => {
             let dry_run = args.dry_run;
+            let user = args.user;
             let req = new_request(args)?;
-            show(&repo.create(&req, dry_run)?, Shown::Created, dry_run, cli.json)?;
+            let written = if user {
+                if ItemType::from_label(&req.type_name).is_none_or(|(ty, _)| ty != ItemType::Attribute) {
+                    anyhow::bail!("--user is for attributes: stone new attribute --user");
+                }
+                memory::open()?.create(&req, dry_run)?
+            } else {
+                repo.create(&req, dry_run)?
+            };
+            show(&written, Shown::Created, dry_run, cli.json)?;
         }
         Command::Edit(args) => {
             let section = match args.section {
@@ -1533,6 +1553,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let done = repo.delete_item(&id, dry_run, force)?;
             print!("{}", render_removed(&done, dry_run, cli.json)?);
         }
+        Command::Migrate { dry_run } => {
+            let done = repo.migrate(dry_run)?;
+            print!("{}", render_migrated(&done, dry_run, cli.json)?);
+        }
         Command::Scan { dry_run, prune } => {
             let report = scan(&repo, &ScanOpts { dry_run, prune })?;
             print!("{}", render_scan(&report, dry_run, cli.json)?);
@@ -1608,54 +1632,6 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let text = render_timeline(&events, more, cli.json)?;
             print!("{}", lean::fit_lines(if cli.json { None } else { budget }, &text));
         }
-        Command::Session {
-            command:
-                SessionCommand::Close {
-                    summary,
-                    decisions,
-                    notes,
-                    open,
-                    harness,
-                },
-        } => {
-            let bank = memory::open()?;
-            let harness = session::harness(harness.as_deref(), |key| std::env::var(key).ok())?;
-            let close = session::Close {
-                summary,
-                decisions,
-                notes,
-                open,
-                harness,
-            };
-            let id = session::close(&repo, &bank, &close)?;
-            print!(
-                "{}",
-                plain_or_json(id.as_str(), cli.json, serde_json::json!({ "id": id }))?
-            );
-        }
-        Command::Session {
-            command: SessionCommand::List { since, project },
-        } => {
-            let bank = memory::open()?;
-            let project = project.unwrap_or_else(|| repo.store.config.project.clone());
-            let episodes = session::list(&bank, Some(project.as_str()), since.as_deref())?;
-            if cli.json {
-                print!("{}", pretty(&episodes)?);
-            } else if episodes.is_empty() {
-                println!("no sessions");
-            } else {
-                for e in &episodes {
-                    println!(
-                        "{}  {}  {}  {}  {}",
-                        e.id,
-                        e.created.get(..10).unwrap_or(e.created.as_str()),
-                        e.harness.as_deref().unwrap_or("unknown"),
-                        e.branch.as_deref().unwrap_or("-"),
-                        e.title
-                    );
-                }
-            }
-        }
         Command::Init { .. } | Command::Instructions { .. } | Command::MergeFile { .. } | Command::Hook { .. } => {}
         Command::Skills { command } => {
             let home = home_dir();
@@ -1686,8 +1662,9 @@ fn run_memory(
     start: &std::path::Path,
     json: bool,
 ) -> anyhow::Result<ExitCode> {
-    let project = open_repo(root, start)
-        .ok()
+    let repo = open_repo(root, start).ok();
+    let project = repo
+        .as_ref()
         .map(|repo| repo.store.config.project.clone())
         .filter(|p| !p.is_empty());
     let bank = memory::open()?;
@@ -1714,7 +1691,7 @@ fn run_memory(
                     _ => a,
                 })
                 .collect();
-            let entry = NewMemory {
+            let mut entry = NewMemory {
                 title: memory_recall::title_of(&text),
                 kind,
                 scope,
@@ -1726,7 +1703,13 @@ fn run_memory(
                 ..Default::default()
             };
             memory::validate(&entry)?;
-            if !new && update.is_none() {
+            // An episode is a record of what happened, not a lesson: it is never compared.
+            let episode = entry.kind == "episode";
+            if episode {
+                let harness = session::harness(None, |key| std::env::var(key).ok())?;
+                session::stamp(repo.as_ref(), harness, &mut entry)?;
+            }
+            if !new && update.is_none() && !episode {
                 let close = memory_recall::similar(&bank, &entry, 3)?;
                 if !close.is_empty() {
                     if json {
@@ -2213,6 +2196,24 @@ fn render_problems(problems: &[Problem], json: bool) -> anyhow::Result<String> {
 }
 
 /// Rows as text; a column the command line already fixed (`--type`, `--status`) is left out.
+/// One line per attribute: `<id>  <level>  <values>`.
+fn render_attributes(rows: &[AttributeRow], json: bool) -> anyhow::Result<String> {
+    if json {
+        return Ok(format!("{}\n", serde_json::to_string_pretty(rows)?));
+    }
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let values = if row.values.is_empty() {
+                "any value".to_string()
+            } else {
+                row.values.join(", ")
+            };
+            format!("{}  {}  {values}\n", row.id, row.level)
+        })
+        .collect())
+}
+
 fn render_rows(rows: &[ListRow], json: bool, type_known: bool, status_known: bool) -> anyhow::Result<String> {
     if json {
         return Ok(format!("{}\n", serde_json::to_string_pretty(rows)?));
@@ -3355,6 +3356,31 @@ fn render_removed(r: &Removed, dry_run: bool, json: bool) -> anyhow::Result<Stri
             ("left", r.broken.join(", "))
         };
         out.push_str(&format!("{left} broken links in: {names}\n"));
+    }
+    Ok(out)
+}
+
+fn render_migrated(m: &Migrated, dry_run: bool, json: bool) -> anyhow::Result<String> {
+    if json {
+        return Ok(format!("{}\n", serde_json::to_string_pretty(m)?));
+    }
+    if !m.changed() {
+        return Ok(format!("no change: the store is already format {}\n", m.to_format));
+    }
+    let (rewrite, set) = if dry_run {
+        ("would rewrite", "would set")
+    } else {
+        ("rewrote", "set")
+    };
+    let mut out = String::new();
+    for path in &m.rewritten {
+        out.push_str(&format!("{rewrite} {path}\n"));
+    }
+    if m.from_format != m.to_format {
+        out.push_str(&format!(
+            "{set} stone/config.yml format {} -> {}\n",
+            m.from_format, m.to_format
+        ));
     }
     Ok(out)
 }

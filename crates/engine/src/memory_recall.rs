@@ -87,10 +87,14 @@ fn best_first(scored: &mut [(f64, Memory)]) {
     scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
 }
 
-/// The current memories closest to `new`, best first, at most `n`: BM25 over title, body and keys,
+/// The current facts and rules closest to `new`, best first, at most `n`; episodes and tombstones are
+/// never candidates. BM25 over title, body and keys,
 /// plus [`ABOUT_SHARE`] per shared `about` entry and [`KEY_SHARE`] per shared key.
 pub fn similar(repo: &Repo, new: &NewMemory, n: usize) -> Result<Vec<Memory>, EngineError> {
-    let current = memory::list(repo, None, None)?;
+    let current: Vec<Memory> = memory::list(repo, None, None)?
+        .into_iter()
+        .filter(|m| !matches!(m.kind.as_str(), "episode" | "tombstone"))
+        .collect();
     let docs: Vec<Vec<String>> = current.iter().map(doc_terms).collect();
     let query = terms(&format!("{} {} {}", new.title, new.body, new.keys.join(" ")));
     let scores = bm25(&docs, &query);

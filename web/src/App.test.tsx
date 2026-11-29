@@ -10,6 +10,6 @@ describe("app", () => {
   it("opens_on_the_home_page", async () => {
     fakeApi({ "/api/items": { body: [] } });
     render(<App router={createMemoryRouter(createQueryClient(), "/")} />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Now" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Today" })).toBeInTheDocument();
   });
 });

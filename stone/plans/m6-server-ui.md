@@ -1,5 +1,5 @@
 ---
-type: plan
+type: document
 title: M-6 server and web UI requirements
 description: The stone serve HTTP API with live events (M-6a) and the embedded React UI (M-6b), as checkable behaviour. Serves the M-6 task list.
 status: done
@@ -7,6 +7,7 @@ milestone: M-6
 links: [M-6, ADR-1, ADR-2, ADR-10, docs/prd, plans/v1-roadmap]
 created: 2026-10-25
 generated: { by: claude-code, at: 2026-11-07 }
+kind: plan
 ---
 
 ## Summary

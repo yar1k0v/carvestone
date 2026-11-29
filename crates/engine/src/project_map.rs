@@ -176,11 +176,8 @@ impl Repo {
             status: entry.item.as_ref().and_then(|item| item.fields.status.clone()),
             description: entry.item.as_ref().and_then(|item| item.fields.description.clone()),
         };
-        let product = docs_at(&snapshot, RungKind::Product).first().map(|entry| doc(*entry));
-        let features = docs_at(&snapshot, RungKind::Feature)
-            .into_iter()
-            .map(|entry| doc(entry))
-            .collect();
+        let product = docs_at(&snapshot, RungKind::Product).first().map(|entry| doc(entry));
+        let features = docs_at(&snapshot, RungKind::Feature).into_iter().map(doc).collect();
 
         let git = self.repos().all().first().and_then(|found| {
             // A repo git cannot answer for is left out rather than failing the whole map.

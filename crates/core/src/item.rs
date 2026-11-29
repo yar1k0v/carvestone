@@ -10,7 +10,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
-use crate::id::{ItemId, ItemType};
+use crate::id::{DocKind, ItemId, ItemType};
 
 /// Who did something and when (OKF `generated` / `verified` shape). Both are
 /// kept as written; `trust` and `stone check` judge them.
@@ -106,7 +106,7 @@ pub fn trust(verified: &[Stamp]) -> Trust {
     }
 }
 
-pub const LIST_KEYS: [&str; 9] = [
+pub const LIST_KEYS: [&str; 12] = [
     "tags",
     "links",
     "depends_on",
@@ -116,21 +116,34 @@ pub const LIST_KEYS: [&str; 9] = [
     "entry",
     "uses",
     "libraries",
+    "values",
+    "attributes",
+    "allows",
 ];
 
 /// The levels a doc may name in `level`, top first: business, product, feature and spec, then the design levels hld and lld.
 pub const LEVELS: [&str; 6] = ["business", "product", "feature", "spec", "hld", "lld"];
 
 /// The store format this build reads and writes, kept in `stone/config.yml` as `format:` (absent = 1).
-/// 1 = before CS-295; 2 = doc levels business, product, feature and spec, and the `feature` relation.
+/// 1 = before CS-295; 2 = doc levels business, product, feature and spec, and the `feature` relation;
+/// 3 = doc, plan and reference are one `type: document` with the old type in `kind` (CS-330).
 /// Bump it when an older stone would misread items.
-pub const STORE_FORMAT: u32 = 2;
+pub const STORE_FORMAT: u32 = 3;
 
-/// The store format an item needs: 2 when it names a `feature` or one of the levels business,
-/// product, feature or spec, else 1.
-pub fn format_of(level: Option<&str>, has_feature: bool) -> u32 {
+/// The store format an item needs: 3 for `type: document`, `type: attribute` or `type: template`; 2 when it names a `feature` or one of
+/// the levels business, product, feature or spec; else 1.
+pub fn format_of(type_name: Option<&str>, level: Option<&str>, has_feature: bool) -> u32 {
     let new_level = matches!(level, Some("business" | "product" | "feature" | "spec"));
-    if has_feature || new_level { 2 } else { 1 }
+    if [ItemType::Document, ItemType::Attribute, ItemType::Template]
+        .iter()
+        .any(|ty| type_name == Some(ty.as_str()))
+    {
+        3
+    } else if has_feature || new_level {
+        2
+    } else {
+        1
+    }
 }
 
 /// The `kind` values a memory may carry. `rule`: one sentence, shown first. `fact`: one claim in
@@ -154,7 +167,7 @@ pub const SYSTEM_KINDS: [&str; 2] = ["person", "external"];
 /// The `kind` values a container may carry: a data store or a message bus.
 pub const CONTAINER_KINDS: [&str; 1] = ["store"];
 
-pub const SCALAR_KEYS: [&str; 21] = [
+pub const SCALAR_KEYS: [&str; 23] = [
     "title",
     "description",
     "status",
@@ -176,6 +189,8 @@ pub const SCALAR_KEYS: [&str; 21] = [
     "parent",
     "level",
     "feature",
+    "template",
+    "strict",
 ];
 
 /// Every typed frontmatter key of every item type. `type` lives in
@@ -228,6 +243,12 @@ pub struct Fields {
     /// The feature doc a plan, milestone or task serves.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
+    /// The template a document was made from, by name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    /// `true` on a template whose documents may carry only the attributes it allows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strict: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -247,6 +268,16 @@ pub struct Fields {
     pub uses: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub libraries: Vec<String>,
+    /// The values an attribute allows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
+    /// The attributes a document carries, each `name=value`; its `kind` is attribute `kind`. On a
+    /// template, the defaults its new documents start with.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attributes: Vec<String>,
+    /// The attribute names a template allows its documents to carry.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allows: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generated: Option<Stamp>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -265,6 +296,9 @@ impl Fields {
             "entry" => Some(&mut self.entry),
             "uses" => Some(&mut self.uses),
             "libraries" => Some(&mut self.libraries),
+            "values" => Some(&mut self.values),
+            "attributes" => Some(&mut self.attributes),
+            "allows" => Some(&mut self.allows),
             _ => None,
         }
     }
@@ -292,6 +326,8 @@ impl Fields {
             "parent" => Some(&mut self.parent),
             "level" => Some(&mut self.level),
             "feature" => Some(&mut self.feature),
+            "template" => Some(&mut self.template),
+            "strict" => Some(&mut self.strict),
             _ => None,
         }
     }
@@ -310,5 +346,36 @@ pub struct Item {
 impl Item {
     pub fn item_type(&self) -> Option<ItemType> {
         self.type_name.as_deref().and_then(ItemType::from_name)
+    }
+
+    /// The kind of a document (an unknown kind is a doc); `None` for any other type.
+    pub fn doc_kind(&self) -> Option<DocKind> {
+        (self.item_type() == Some(ItemType::Document)).then(|| DocKind::of(self.fields.kind.as_deref()))
+    }
+
+    /// True when this is a document that carries attribute `name` with `value`: its `kind` for
+    /// `kind`, else any `name=value` entry of `attributes`; both sides compared trimmed.
+    pub fn has_attribute(&self, name: &str, value: &str) -> bool {
+        if self.doc_kind().is_none() {
+            return false;
+        }
+        let (name, value) = (name.trim(), value.trim());
+        if name == "kind" {
+            return self.fields.kind.as_deref().map(str::trim) == Some(value);
+        }
+        self.fields.attributes.iter().any(|entry| {
+            entry
+                .split_once('=')
+                .is_some_and(|(key, have)| key.trim() == name && have.trim() == value)
+        })
+    }
+
+    /// The type as lists, search and the API show it: a document's kind (doc, plan or reference),
+    /// else the type name.
+    pub fn type_label(&self) -> &str {
+        match self.doc_kind() {
+            Some(kind) => kind.as_str(),
+            None => self.type_name.as_deref().unwrap_or_default(),
+        }
     }
 }

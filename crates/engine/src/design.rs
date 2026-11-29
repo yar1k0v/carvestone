@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use carvestone_core::{ItemType, code_span_ranges, diagrams, lines};
+use carvestone_core::{DocKind, ItemType, code_span_ranges, diagrams, lines};
 use serde::Serialize;
 
 use crate::arch_graph::{target_id, use_descriptions};
@@ -242,7 +242,7 @@ fn marked(
         .filter_map(|entry| {
             let item = entry.item.as_ref()?;
             let at_level = if level == LLD {
-                item.item_type() == Some(ItemType::Doc) && is_lld(entry.id.as_str(), item)
+                item.doc_kind() == Some(DocKind::Doc) && is_lld(entry.id.as_str(), item)
             } else {
                 item.fields.level.as_deref() == Some(level)
             };

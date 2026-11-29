@@ -1,6 +1,6 @@
 //! Field changes shared by `new`, `edit`, `link` and `task move`: which keys may be set, what a value may be and how a list changes.
 
-use carvestone_core::{IdScheme, ItemType, LEVELS, LIST_KEYS, SCALAR_KEYS, section_text, sections};
+use carvestone_core::{DocKind, IdScheme, ItemType, LEVELS, LIST_KEYS, SCALAR_KEYS, section_text, sections};
 use carvestone_store::{Config, Document};
 use serde_norway::Value;
 
@@ -15,6 +15,8 @@ pub(crate) struct SetCtx<'a> {
     pub snapshot: &'a Snapshot,
     pub config: &'a Config,
     pub ty: ItemType,
+    /// The document's kind, which decides its statuses; `None` for other types.
+    pub kind: Option<DocKind>,
 }
 
 /// `type` is fixed at creation and provenance is written by stone itself: a hand-set `verified` would forge trust.
@@ -36,6 +38,23 @@ pub(crate) fn settable(key: &str) -> Result<(), EngineError> {
         ),
     };
     Err(EngineError::Invalid(format!("cannot change `{key}`: {why}")))
+}
+
+/// `allows` and `strict` are a template's fields and `template` is a document's.
+fn belongs(ty: ItemType, key: &str) -> Result<(), EngineError> {
+    let owner = match key {
+        "allows" | "strict" => ItemType::Template,
+        "template" => ItemType::Document,
+        _ => return Ok(()),
+    };
+    if ty == owner {
+        return Ok(());
+    }
+    Err(EngineError::Invalid(format!(
+        "a {} has no `{key}`; only a {} does",
+        ty.as_str(),
+        owner.as_str()
+    )))
 }
 
 /// One field change as `stone edit` and `stone new` take it: the CLI's text syntax, or a list that
@@ -97,12 +116,34 @@ fn canon_list(ctx: &SetCtx, key: &str, texts: impl IntoIterator<Item = String>) 
         if text.is_empty() {
             continue;
         }
-        let text = canon_item(ctx, relation, text.to_string())?;
+        let text = if key == "attributes" {
+            attribute_entry(ctx, text)?
+        } else {
+            canon_item(ctx, relation, text.to_string())?
+        };
         if !out.iter().any(|have| same_ref(scheme, have, &text)) {
             out.push(text);
         }
     }
     Ok(out)
+}
+
+/// One entry of a document's or a template's `attributes`: `name=value`, both sides trimmed and not empty.
+fn attribute_entry(ctx: &SetCtx, text: &str) -> Result<String, EngineError> {
+    if !matches!(ctx.ty, ItemType::Document | ItemType::Template) {
+        return Err(EngineError::Invalid(format!(
+            "a {} carries no attributes; only a document or a template does",
+            ctx.ty.as_str()
+        )));
+    }
+    match text.split_once('=') {
+        Some((name, value)) if !name.trim().is_empty() && !value.trim().is_empty() => {
+            Ok(format!("{}={}", name.trim(), value.trim()))
+        }
+        _ => Err(EngineError::Invalid(format!(
+            "attribute `{text}` is not name=value, e.g. audience=developers"
+        ))),
+    }
 }
 
 /// Saves `next` only when the file holds something else; a list compared as text is never rewritten twice.
@@ -142,6 +183,7 @@ fn set_list(ctx: &SetCtx, doc: &mut Document, key: &str, raw: &str) -> Result<bo
 /// A list sent as a list: it replaces the field with exactly these entries, never read as `+`/`-` syntax.
 fn apply_list(ctx: &SetCtx, doc: &mut Document, key: &str, values: Vec<String>) -> Result<bool, EngineError> {
     settable(key)?;
+    belongs(ctx.ty, key)?;
     if !LIST_KEYS.contains(&key) {
         return Err(EngineError::Invalid(format!(
             "`{key}` is not a list field; send a single value"
@@ -164,7 +206,7 @@ fn set_scalar(ctx: &SetCtx, doc: &mut Document, key: &str, raw: &str) -> Result<
         }
         canonical_ref(ctx.snapshot, value)?
     } else {
-        check_vocab(ctx.config, ctx.ty, key, value)?;
+        check_vocab(ctx.config, ctx.ty, ctx.kind, key, value)?;
         if matches!(key, "stale_after" | "created") && !is_date(value) {
             return Err(EngineError::Invalid(format!(
                 "{key} `{value}` is not a date; use YYYY-MM-DD or a timestamp such as 2026-12-01T09:30:00+00:00, or remove it with --unset {key}"
@@ -183,6 +225,7 @@ fn set_scalar(ctx: &SetCtx, doc: &mut Document, key: &str, raw: &str) -> Result<
 /// Applies one `--set key=value` to the document. `Ok(true)` when the document changed.
 pub(crate) fn apply_set(ctx: &SetCtx, doc: &mut Document, key: &str, raw: &str) -> Result<bool, EngineError> {
     settable(key)?;
+    belongs(ctx.ty, key)?;
     if LIST_KEYS.contains(&key) {
         set_list(ctx, doc, key, raw)
     } else {
@@ -233,12 +276,19 @@ pub(crate) fn apply_unset(doc: &mut Document, key: &str) -> Result<bool, EngineE
 }
 
 /// `status`, `kind` and `priority` against the config vocabulary, worded like `stone check`.
-pub(crate) fn check_vocab(config: &Config, ty: ItemType, key: &str, value: &str) -> Result<(), EngineError> {
+pub(crate) fn check_vocab(
+    config: &Config,
+    ty: ItemType,
+    kind: Option<DocKind>,
+    key: &str,
+    value: &str,
+) -> Result<(), EngineError> {
     let allowed = match key {
-        "status" => config.statuses_for(ty),
+        "status" => config.statuses_for(ty, kind),
         "kind" if ty == ItemType::Task => config.task_kinds.clone(),
         "priority" if ty == ItemType::Task => config.priorities.clone(),
         "level" => LEVELS.iter().map(|l| (*l).to_string()).collect(),
+        "strict" => vec!["true".to_string(), "false".to_string()],
         _ => return Ok(()),
     };
     if allowed.iter().any(|a| a == value) {
@@ -246,7 +296,7 @@ pub(crate) fn check_vocab(config: &Config, ty: ItemType, key: &str, value: &str)
     }
     Err(EngineError::Invalid(format!(
         "{key} `{value}` is not valid for a {}; use one of: {}",
-        ty.as_str(),
+        kind.map_or(ty.as_str(), DocKind::as_str),
         allowed.join(", ")
     )))
 }

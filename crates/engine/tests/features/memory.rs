@@ -1,4 +1,4 @@
-//! The shared memory store: lock-free writes, supersede and forget, and session episodes.
+//! The shared memory store: lock-free writes, supersede and forget, and episodes.
 //! Every bank is a temp folder opened with `memory::open_at`; no test reads STONE_MEMORY or
 //! touches ~/.stone.
 
@@ -6,7 +6,8 @@ use std::fs;
 
 use carvestone_engine::create::today;
 use carvestone_engine::memory::{self, NewMemory};
-use carvestone_engine::session::{self, Close};
+use carvestone_engine::memory_recall;
+use carvestone_engine::session;
 use carvestone_engine::{EngineError, Repo};
 
 use crate::support::Store;
@@ -141,14 +142,14 @@ fn supersede_chain_and_tombstone() {
     let snapshot = project.repo().snapshot().unwrap();
     assert!(snapshot.entries.iter().all(|e| !e.id.as_str().starts_with("mem/")));
     assert!(
-        fs::read_to_string(&project.path("stone/config.yml"))
+        fs::read_to_string(project.path("stone/config.yml"))
             .unwrap()
             .contains("project: t")
     );
 }
 
 #[test]
-fn session_close_writes_one_episode() {
+fn remember_episode_writes_one_episode() {
     let project = Store::new();
     project.write(
         "stone/tasks/CS-1.md",
@@ -160,54 +161,88 @@ fn session_close_writes_one_episode() {
     );
     project.write("stone/tasks/CS-3.md", "---\ntype: task\ntitle: C\nstatus: todo\n---\n");
     let bank = memory::open_at(&project.path("bank")).unwrap();
-    let close = Close {
-        summary: "Fixed the lock wait.\nIt was the index.".into(),
-        decisions: Some("Keep 30s".into()),
-        harness: "codex".into(),
-        ..Default::default()
+    let episode = || {
+        let mut entry = NewMemory {
+            title: "Fixed the lock wait.".into(),
+            kind: "episode".into(),
+            scope: "project:t".into(),
+            body: "Fixed the lock wait.\nIt was the index.\nKeep 30s".into(),
+            ..Default::default()
+        };
+        session::stamp(Some(&project.repo()), "codex".into(), &mut entry).unwrap();
+        memory::validate(&entry).unwrap();
+        entry
     };
-    let first = session::close(&project.repo(), &bank, &close).unwrap();
+    let first = memory::write(&bank, &episode()).unwrap();
     let path = bank.store.layout.item_path(&first);
     let text = fs::read_to_string(&path).unwrap();
 
-    let episodes = session::list(&bank, Some("t"), None).unwrap();
+    let episodes: Vec<_> = memory::list(&bank, Some("project:t"), None)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.kind == "episode")
+        .collect();
     assert_eq!(episodes.len(), 1);
-    let episode = &episodes[0];
-    assert_eq!(episode.kind, "episode");
-    assert_eq!(episode.scope, "project:t");
-    assert_eq!(episode.harness.as_deref(), Some("codex"));
+    let episode_memory = &episodes[0];
+    assert_eq!(episode_memory.scope, "project:t");
+    assert_eq!(episode_memory.harness.as_deref(), Some("codex"));
     assert!(
-        episode.about.iter().any(|a| a.starts_with("t:") && a.ends_with("CS-1")),
+        episode_memory
+            .about
+            .iter()
+            .any(|a| a.starts_with("t:") && a.ends_with("CS-1")),
         "{:?}",
-        episode.about
+        episode_memory.about
     );
     assert!(
-        episode.about.iter().any(|a| a.starts_with("t:") && a.ends_with("CS-2")),
+        episode_memory
+            .about
+            .iter()
+            .any(|a| a.starts_with("t:") && a.ends_with("CS-2")),
         "{:?}",
-        episode.about
+        episode_memory.about
     );
     assert!(
-        !episode.about.iter().any(|a| a.ends_with("CS-3")),
+        !episode_memory.about.iter().any(|a| a.ends_with("CS-3")),
         "{:?}",
-        episode.about
+        episode_memory.about
     );
-    assert!(episode.body.contains("Keep 30s"));
+    assert!(episode_memory.body.contains("Keep 30s"));
 
-    let second = session::close(&project.repo(), &bank, &close).unwrap();
+    let second = memory::write(&bank, &episode()).unwrap();
     assert_ne!(second, first);
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         text,
         "an episode is never rewritten"
     );
-    assert!(session::list(&bank, Some("t"), Some("2999-01-01")).unwrap().is_empty());
+}
 
-    let blank = Close {
-        summary: "  ".into(),
-        ..close
+#[test]
+fn a_new_fact_matching_only_an_episode_has_no_close_memory() {
+    let store = Store::new();
+    let bank = memory::open_at(&store.path("bank")).unwrap();
+    let episode = NewMemory {
+        title: "Fixed the store lock wait".into(),
+        kind: "episode".into(),
+        scope: "project:t".into(),
+        body: "Fixed the store lock wait; it was the index.".into(),
+        ..Default::default()
     };
-    assert!(matches!(
-        session::close(&project.repo(), &bank, &blank),
-        Err(EngineError::Invalid(_))
-    ));
+    memory::write(&bank, &episode).unwrap();
+    let new = NewMemory {
+        title: "The store lock wait is 30 s".into(),
+        kind: "fact".into(),
+        scope: "project:t".into(),
+        body: "The store lock wait is 30 s".into(),
+        ..Default::default()
+    };
+    assert!(memory_recall::similar(&bank, &new, 3).unwrap().is_empty());
+    memory::write(&bank, &new).unwrap();
+    assert_eq!(memory::list(&bank, None, None).unwrap().len(), 2);
+    let again = NewMemory {
+        title: "The store lock wait is 30 seconds".into(),
+        ..new
+    };
+    assert_eq!(memory_recall::similar(&bank, &again, 3).unwrap().len(), 1);
 }

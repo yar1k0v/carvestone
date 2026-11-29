@@ -4,6 +4,7 @@ import type { ChangedFile } from "./ChangedFile";
 import type { Checkbox } from "./Checkbox";
 import type { ComponentEdge } from "./ComponentEdge";
 import type { LibraryRef } from "./LibraryRef";
+import type { OutLink } from "./OutLink";
 import type { Section } from "./Section";
 import type { Stale } from "./Stale";
 import type { Trust } from "./Trust";
@@ -18,6 +19,11 @@ libraries?: Array<LibraryRef>,
  * What the code says a system, container or component depends on; left out when empty.
  */
 code_dependencies?: Array<ComponentEdge>, backlinks: Array<Backlink>, 
+/**
+ * The links the item itself writes, from the index, in file order; left out when none. A
+ * paragraph's links carry its anchor (`^id`) in `from`.
+ */
+links?: Array<OutLink>, 
 /**
  * A task's files from its `Refs` commits and, in progress, its working changes; left out when none.
  */

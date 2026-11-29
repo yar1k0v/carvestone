@@ -220,10 +220,11 @@ fn index_file(repo: &Repo, links: &LinkContext, tx: &Transaction, file: &FileSta
         return Ok(true);
     };
 
+    // A document is indexed under its kind, so search and its `--type` keep doc, plan and reference.
     let kind = if file.plain {
         "doc".to_string()
     } else {
-        item.type_name.clone().unwrap_or_default()
+        item.type_label().to_string()
     };
     let title = item.fields.title.clone().unwrap_or_default();
     let mut section = tx.prepare_cached(

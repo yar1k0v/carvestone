@@ -1,6 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { ProductPage } from "@/components/product/ProductPage";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
+/** The Map page is gone; an old address lands on the Documents page. */
 export const Route = createFileRoute("/product")({
-  component: ProductPage,
+  beforeLoad: () => {
+    throw redirect({ to: "/docs", replace: true });
+  },
 });

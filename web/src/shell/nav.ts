@@ -1,43 +1,29 @@
-import type { DocRow } from "@/api/types/DocRow";
-import { byName, groupCounts, readable } from "@/components/docs/library";
-import { useDocRows } from "@/components/docs/useDocs";
+import type { LucideIcon } from "lucide-react";
+import { Files, Flag, House, Network, NotebookText, Scale, Ship, SquareKanban } from "lucide-react";
+import { useMemo } from "react";
+import type { ListRow } from "@/api/types/ListRow";
+import type { Part } from "@/api/types/Part";
 import { serviceHref } from "@/components/graph/serviceHref";
 import { useHld } from "@/components/graph/useDesign";
-import { hrefFor } from "@/components/markdown/links";
+import { useItemRows } from "@/components/markdown/useResolver";
+import { useNeedsYou } from "@/components/now/needsYou";
+import { useWork } from "@/components/planning/useWork";
 
 export interface NavEntry {
   label: string;
   href: string;
-  /** How many items sit behind the entry, shown at its right. */
+  /** How many items wait behind the entry, shown at its right; left out when nothing waits. */
   count?: number;
   /** Active on this address only, not on the pages below it. */
   exact?: boolean;
+  /** Shown before the label; an entry without one sits indented under the one above it. */
+  icon?: LucideIcon;
 }
 
-export type Space = "now" | "product" | "system" | "library";
-
-export const SPACES: { space: Space; label: string; href: string }[] = [
-  { space: "now", label: "Now", href: "/" },
-  { space: "product", label: "Product", href: "/product" },
-  { space: "system", label: "System", href: "/architecture" },
-  { space: "library", label: "Library", href: "/docs" },
-];
-
-const NOW: NavEntry[] = [
-  { label: "Today", href: "/", exact: true },
-  { label: "Board", href: "/board" },
-  { label: "Milestones", href: "/milestones" },
-  { label: "Plans", href: "/plans" },
-  { label: "Shipped", href: "/activity" },
-];
-
-/** The space a page belongs to; a page no space claims reads as Now. */
-export function spaceOf(pathname: string): Space {
-  const root = pathname.split("/")[1] ?? "";
-  if (root === "product" || root === "features") return "product";
-  if (root === "architecture" || root === "code") return "system";
-  if (root === "docs") return "library";
-  return "now";
+export interface NavGroup {
+  /** The heading above the entries; the first group has none. */
+  label?: string;
+  entries: NavEntry[];
 }
 
 /** An entry whose `href` holds a query is active on that exact address; the bare library only when no query is open. */
@@ -47,42 +33,51 @@ export function isActive(pathname: string, entry: NavEntry, search = ""): boolea
   return pathname === entry.href || (entry.exact !== true && pathname.startsWith(`${entry.href}/`));
 }
 
-/** Docs of the family shown beside a doc being read; a family can hold hundreds. */
-const FAMILY_MAX = 30;
+/** A count of 0 is left out, so a number shows only where something waits. */
+function waiting(count: number): number | undefined {
+  return count > 0 ? count : undefined;
+}
 
-function libraryNav(pathname: string, rows: DocRow[]): NavEntry[] {
-  const readableRows = readable(rows, false);
-  const all: NavEntry = { label: "All documents", href: "/docs", exact: true, count: readableRows.length };
-  if (pathname.startsWith("/docs/")) {
-    const open = rows.find((row) => hrefFor(row.id) === pathname);
-    const family = open === undefined ? [] : byName(readableRows.filter((row) => row.group === open.group)).slice(0, FAMILY_MAX);
-    return [{ label: all.label, href: all.href, exact: true }, ...family.map((row) => ({ label: row.title, href: hrefFor(row.id) }))];
-  }
+/** The sidebar groups: `tasks` and `decisions` give the counts, `needsYou` the Today count (the length of that page's list), `containers` the System entries. */
+export function navGroups(tasks: ListRow[], decisions: ListRow[], containers: Part[], needsYou: number): NavGroup[] {
+  const review = tasks.filter((task) => task.status === "review").length;
+  const proposed = decisions.filter((decision) => decision.status === "proposed").length;
   return [
-    { label: "Decisions", href: "/docs?shelf=decisions" },
-    { label: "Plans", href: "/docs?shelf=plans" },
-    all,
-    ...groupCounts(readableRows).map((group) => ({ label: group.label, href: `/docs?group=${encodeURIComponent(group.value)}`, count: group.count })),
+    { entries: [{ label: "Today", href: "/", exact: true, icon: House, count: waiting(needsYou) }] },
+    {
+      label: "Work",
+      entries: [
+        { label: "Board", href: "/board", icon: SquareKanban, count: waiting(review) },
+        { label: "Milestones", href: "/milestones", icon: Flag },
+        { label: "Plans", href: "/plans", icon: NotebookText },
+        { label: "Shipped", href: "/activity", icon: Ship },
+      ],
+    },
+    { label: "Docs", entries: [{ label: "Documents", href: "/docs", exact: true, icon: Files }] },
+    {
+      label: "System",
+      entries: [
+        { label: "Architecture", href: "/architecture", exact: true, icon: Network },
+        ...containers.map((part) => ({ label: part.title, href: serviceHref(part.id) })),
+      ],
+    },
+    { label: "Knowledge", entries: [{ label: "Decisions", href: "/docs?shelf=decisions", icon: Scale, count: waiting(proposed) }] },
   ];
 }
 
-/** The sidebar entries of one space. System lists what the high-level design knows, so it fits any project. */
-export function useSpaceNav(space: Space, pathname = ""): NavEntry[] {
-  const hld = useHld();
-  // Docs are read only where the Library shows them.
-  const docs = useDocRows(space === "library");
-  if (space === "now") return NOW;
-  if (space === "system") {
-    return [
-      { label: "Overview", href: "/architecture", exact: true },
-      ...(hld.data?.containers ?? []).map((part) => ({ label: part.title, href: serviceHref(part.id) })),
-    ];
-  }
-  if (space === "library") return libraryNav(pathname, docs.data ?? []);
-  return [];
+/** The one sidebar of every page. System lists what the high-level design knows, so it fits any project. */
+export function useNav(): NavGroup[] {
+  const { tasks } = useWork();
+  const rows = useItemRows().data;
+  const containers = useHld().data?.containers;
+  const needs = useNeedsYou().length;
+  return useMemo(
+    () => navGroups(tasks, (rows ?? []).filter((row) => row.type === "decision"), containers ?? [], needs),
+    [tasks, rows, containers, needs],
+  );
 }
 
-/** The name in the top bar: the system the design describes, when there is exactly one. */
+/** The project name at the top of the sidebar: the system the design describes, when there is exactly one. */
 export function useBrand(): string {
   const hld = useHld();
   // Blank until the design answers, so a project never flashes the fallback name.

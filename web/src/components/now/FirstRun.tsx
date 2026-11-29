@@ -126,7 +126,7 @@ export function FirstRun({ tasks, milestones }: { tasks: ListRow[]; milestones: 
           </div>
         ))}
       </div>
-      <ul className="slab">
+      <ul className="rows">
         {prd ? (
           <Step title="Use the PRD as the product overview" action={<UsePrd prd={prd} />}>
             {prd.title ?? prd.id} becomes the overview on the Product page.

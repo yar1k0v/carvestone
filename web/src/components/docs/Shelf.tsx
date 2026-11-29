@@ -1,6 +1,5 @@
 import { ErrorNotice } from "@/components/item/ErrorNotice";
-import { AppLink } from "@/components/markdown/AppLink";
-import { hrefFor } from "@/components/markdown/links";
+import { PeekLink } from "@/components/peek/TaskLink";
 import { useRowsOfType } from "@/components/planning/useRows";
 import { PageHeader } from "@/components/ui/page";
 import { Loading } from "@/components/ui/skeleton";
@@ -24,13 +23,13 @@ export function Shelf({ name }: { name: ShelfName }) {
       {rows.isError ? <ErrorNotice error={rows.error} /> : null}
       {rows.data?.length === 0 ? <p className="text-sm text-muted-foreground">{shelf.empty}</p> : null}
       {rows.data === undefined || rows.data.length === 0 ? null : (
-        <ul className="slab divide-y overflow-hidden">
+        <ul className="rows divide-y overflow-hidden">
           {rows.data.map((row) => (
-            <li key={row.id} className="flex items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-accent/50">
+            <li key={row.id} className="flex items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-muted">
               <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">{row.short ?? row.id}</span>
-              <AppLink href={hrefFor(row.id)} className="min-w-0 flex-1 truncate font-medium hover:underline">
+              <PeekLink row={row} className="min-w-0 flex-1 truncate font-medium hover:underline">
                 {row.title ?? row.id}
-              </AppLink>
+              </PeekLink>
               <StatusBadge status={row.status} />
             </li>
           ))}

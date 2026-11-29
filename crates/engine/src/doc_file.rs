@@ -71,6 +71,7 @@ impl Repo {
                 body: item.body.clone(),
                 text: entry.text.clone(),
                 libraries: Vec::new(),
+                links: if indexed { self.links_from(&id)? } else { Vec::new() },
                 code_dependencies: Vec::new(),
                 changed_files: Vec::new(),
                 criteria: Vec::new(),

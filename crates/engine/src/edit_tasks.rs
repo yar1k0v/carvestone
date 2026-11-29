@@ -2,12 +2,16 @@
 
 use std::collections::HashSet;
 
-use carvestone_core::{ItemType, USES_MAX_WORDS, sections, uses_bullets};
+use carvestone_core::{
+    DocKind, ItemType, Paragraph, USES_MAX_WORDS, anchor_comment, new_anchor, paragraphs, sections, set_anchor,
+    uses_bullets,
+};
 use carvestone_store::Entry;
 
 use crate::arch_graph::target_id;
+use crate::check_links::{CodeLink, resolve_code_link};
 use crate::create::{Written, now, stamp_by, stamp_value};
-use crate::edit::type_of;
+use crate::edit::{doc_kind_of, type_of};
 use crate::fields::{SetCtx, apply_set, check_done_sections, check_vocab, sync_closed};
 use crate::query::{ListFilter, ListRow};
 use crate::ready;
@@ -19,17 +23,121 @@ impl Repo {
         if to.is_empty() {
             return Err(EngineError::Invalid("nothing to link; pass at least one target".into()));
         }
+        if let Some((item, address)) = from.split_once('#') {
+            return self.link_paragraph(item, address, to, dry_run);
+        }
         self.update(from, dry_run, |snapshot, entry, doc| {
             let ctx = SetCtx {
                 snapshot,
                 config: &self.store.config,
                 ty: type_of(entry)?,
+                kind: doc_kind_of(entry),
             };
             for target in to {
                 apply_set(&ctx, doc, "links", &format!("+{target}"))?;
             }
             Ok(())
         })
+    }
+
+    /// Links one paragraph of `item` to `to`. The paragraph gets its anchor comment the first time
+    /// (`<!-- ^k3f9 CS-12 -->` at the end of its last line); later calls add targets to that comment,
+    /// so the same call twice changes nothing.
+    fn link_paragraph(&self, item: &str, address: &str, to: &[String], dry_run: bool) -> Result<Written, EngineError> {
+        // Code targets are resolved before the store lock, through the index.
+        let snapshot = self.snapshot()?;
+        let mut wanted: Vec<Target> = Vec::new();
+        for raw in to {
+            let raw = raw.trim();
+            if raw.contains("-->") || raw.chars().any(char::is_whitespace) || raw.is_empty() {
+                return Err(EngineError::Invalid(format!(
+                    "`{raw}` cannot be a paragraph link target; name an item, a code file or a symbol"
+                )));
+            }
+            if let Some(code) = raw.strip_prefix("code:") {
+                let code = self
+                    .code_target(code, raw, false)
+                    .map_err(|e| EngineError::Invalid(format!("{e}; nothing was written")))?;
+                wanted.push(Target::Code(code));
+            } else if snapshot.resolve(raw).is_ok() {
+                wanted.push(Target::Item(raw.to_string()));
+            } else {
+                match self.code_target(raw, raw, true) {
+                    Ok(code) => wanted.push(Target::Code(code)),
+                    Err(code) => {
+                        let item = snapshot.resolve(raw).err().map(|e| e.to_string()).unwrap_or_default();
+                        return Err(EngineError::Invalid(format!(
+                            "`{raw}` names no item ({item}) and no code ({code}); nothing was written"
+                        )));
+                    }
+                }
+            }
+        }
+        let mut made: Option<String> = None;
+        let mut written = self.update(item, dry_run, |snapshot, entry, doc| {
+            let label = snapshot.label(entry);
+            let paras = paragraphs(&doc.body, 1);
+            let para = pick_paragraph(&paras, &label, address)?;
+            let mut targets = para.anchor.as_ref().map(|a| a.targets.clone()).unwrap_or_default();
+            for target in &wanted {
+                let text = match target {
+                    Target::Code(code) => code.clone(),
+                    Target::Item(raw) => {
+                        let (found, anchor) = snapshot.resolve(raw)?;
+                        let own = para.anchor.as_ref().map(|a| a.anchor.as_str());
+                        if found.id == entry.id && (anchor.is_none() || anchor.as_deref() == own) {
+                            return Err(EngineError::Invalid(format!(
+                                "`{raw}` is the paragraph itself or the item it is in; name another item, section or paragraph"
+                            )));
+                        }
+                        if let Some(anchor) = &anchor {
+                            snapshot.find_section(found, anchor)?;
+                        }
+                        let at = anchor.map(|a| format!("#{a}")).unwrap_or_default();
+                        format!("{}{at}", snapshot.label(found))
+                    }
+                };
+                if !targets.contains(&text) {
+                    targets.push(text);
+                }
+            }
+            let anchor = match &para.anchor {
+                Some(a) => a.anchor.clone(),
+                None => {
+                    let taken: Vec<String> = paras.iter().filter_map(|p| p.anchor.as_ref().map(|a| a.anchor.clone())).collect();
+                    let seed = format!("{}\n{}", entry.id.as_str(), para.title);
+                    new_anchor(&seed, &taken)
+                }
+            };
+            let before = doc.body.clone();
+            doc.body = set_anchor(&doc.body, 1, para, &anchor_comment(&anchor, &targets));
+            if doc.body != before {
+                doc.set("generated", stamp_value(&stamp_by(self)?, &now()))?;
+            }
+            made = Some(format!("{label}#{anchor}"));
+            Ok(())
+        })?;
+        if let Some(made) = made {
+            written.id = made;
+        }
+        Ok(written)
+    }
+
+    /// `code` as a paragraph link target (`code:...`), when it names a code file, lines of one or a
+    /// symbol. Unless `found_only`, a language the code graph holds no symbols for is taken as
+    /// written, as `stone check` does; a bare target must be found, or a mistyped id would pass as code.
+    fn code_target(&self, code: &str, raw: &str, found_only: bool) -> Result<String, EngineError> {
+        match resolve_code_link(self, code)? {
+            CodeLink::Unchecked if !found_only => Ok(format!("code:{}", code.trim().replace('\\', "/"))),
+            CodeLink::Symbol(_) | CodeLink::File(_) | CodeLink::Range { .. } => {
+                Ok(format!("code:{}", code.trim().replace('\\', "/")))
+            }
+            CodeLink::Unchecked => Err(EngineError::Invalid(format!("{} not found", code.trim()))),
+            other => Err(EngineError::Invalid(format!(
+                "`{raw}`: {}",
+                other.problem().unwrap_or_default()
+            ))),
+        }
     }
 
     /// Writes one connection from `from` to `to`: `to` joins `uses`, and `## Uses` gets the bullet
@@ -112,6 +220,7 @@ impl Repo {
                 snapshot,
                 config: &self.store.config,
                 ty: type_of(entry)?,
+                kind: doc_kind_of(entry),
             };
             let listed = apply_set(&ctx, doc, "uses", &format!("+{label}"))?;
             let before = doc.body.clone();
@@ -140,7 +249,7 @@ impl Repo {
     pub fn move_task(&self, input: &str, status: &str, force: bool, dry_run: bool) -> Result<Written, EngineError> {
         self.update(input, dry_run, |snapshot, entry, doc| {
             let ty = type_of(entry)?;
-            if ty == ItemType::Plan {
+            if doc_kind_of(entry) == Some(DocKind::Plan) {
                 let plan = snapshot.label(entry);
                 return Err(EngineError::Invalid(format!(
                     "{plan} is a plan, and plans carry no status; create a task with `stone new task <title>` \
@@ -152,7 +261,7 @@ impl Repo {
                     id: snapshot.label(entry),
                 });
             }
-            check_vocab(&self.store.config, ty, "status", status)?;
+            check_vocab(&self.store.config, ty, None, "status", status)?;
             if status == "in-progress"
                 && !force
                 && doc.get_str("status").as_deref() != Some("in-progress")
@@ -168,6 +277,7 @@ impl Repo {
                 snapshot,
                 config: &self.store.config,
                 ty,
+                kind: doc_kind_of(entry),
             };
             let was = doc.get_str("status");
             apply_set(&ctx, doc, "status", status)?;
@@ -196,6 +306,7 @@ impl Repo {
                     snapshot,
                     config: &self.store.config,
                     ty: type_of(entry)?,
+                    kind: doc_kind_of(entry),
                 };
                 apply_set(&ctx, doc, "closed", &day)?;
                 Ok(())
@@ -350,4 +461,82 @@ fn add_bullet(body: &str, bullet: &str, last: Option<usize>, eol: &str) -> Strin
     out.push_str(&insert);
     out.push_str(&lines[at..].concat());
     out
+}
+
+/// A paragraph link target, sorted out before the store lock.
+enum Target {
+    /// As typed; resolved again under the lock.
+    Item(String),
+    /// `code:...`, already resolved.
+    Code(String),
+}
+
+/// The paragraph `address` names: `^k3f9` (an anchor it carries), `section/n` (the nth paragraph
+/// under that heading, 1-based), `/n` (before the first heading) or `section` (its only paragraph).
+fn pick_paragraph<'a>(paras: &'a [Paragraph], label: &str, address: &str) -> Result<&'a Paragraph, EngineError> {
+    let address = address.trim();
+    if address.starts_with('^') {
+        let wanted = address.to_lowercase();
+        return paras
+            .iter()
+            .find(|p| p.anchor.as_ref().is_some_and(|a| a.anchor == wanted))
+            .ok_or_else(|| {
+                let known: Vec<String> = paras.iter().filter_map(|p| p.anchor.as_ref().map(|a| a.anchor.clone())).collect();
+                EngineError::Invalid(format!(
+                    "{label} has no paragraph anchor `{address}`{}; name a paragraph as `{label}#<section>/<n>` the first time",
+                    if known.is_empty() { String::new() } else { format!(" (it has {})", known.join(", ")) }
+                ))
+            });
+    }
+    let (unit, number) = match address.rsplit_once('/') {
+        Some((unit, n)) => {
+            let n: usize = n.parse().ok().filter(|n| *n >= 1).ok_or_else(|| {
+                EngineError::Invalid(format!("`{address}`: the part after `/` is a paragraph number from 1"))
+            })?;
+            (unit.to_lowercase(), Some(n))
+        }
+        None => (address.to_lowercase(), None),
+    };
+    let unit = unit.trim_start_matches('#').to_string();
+    let inside: Vec<&Paragraph> = paras.iter().filter(|p| p.unit == unit).collect();
+    let place = if unit.is_empty() {
+        format!("{label} before its first heading")
+    } else {
+        format!("{label}#{unit}")
+    };
+    let listing = |inside: &[&Paragraph]| {
+        inside
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("{label}#{unit}/{}  {}", i + 1, p.title))
+            .collect::<Vec<_>>()
+            .join("\n  ")
+    };
+    if inside.is_empty() {
+        let mut units: Vec<&str> = paras
+            .iter()
+            .map(|p| p.unit.as_str())
+            .filter(|u| !u.is_empty())
+            .collect();
+        units.dedup();
+        return Err(EngineError::Invalid(format!(
+            "{place} holds no paragraph; sections with paragraphs: {}",
+            units.join(", ")
+        )));
+    }
+    match number {
+        Some(n) => inside.get(n - 1).copied().ok_or_else(|| {
+            EngineError::Invalid(format!(
+                "{place} has {} paragraphs:\n  {}",
+                inside.len(),
+                listing(&inside)
+            ))
+        }),
+        None if inside.len() == 1 => Ok(inside[0]),
+        None => Err(EngineError::Invalid(format!(
+            "{place} has {} paragraphs; pick one:\n  {}",
+            inside.len(),
+            listing(&inside)
+        ))),
+    }
 }

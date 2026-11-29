@@ -1,11 +1,12 @@
 ---
-type: plan
+type: document
 title: Roadmap to v1
 status: done
 created: 2026-10-25
 generated: { by: claude-code, at: 2026-11-07 }
 description: Order, cross-cutting decisions and task lists for M-2 to M-7.
 milestone: M-2
+kind: plan
 ---
 
 ## Summary

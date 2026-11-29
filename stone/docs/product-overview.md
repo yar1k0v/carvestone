@@ -1,5 +1,5 @@
 ---
-type: doc
+type: document
 title: Carvestone
 status: stable
 created: 2026-11-11
@@ -8,6 +8,7 @@ description: What Stone is, who it is for, and what joins its parts.
 components: [arch/carvestone]
 links: [ADR-16, ADR-21, docs/feature-memory]
 level: product
+kind: doc
 ---
 
 Your project's plan, docs, architecture and code graph, linked in one git repo, for people and AI agents.

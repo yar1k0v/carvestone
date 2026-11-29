@@ -3,6 +3,7 @@ import type { ListRow } from "@/api/types/ListRow";
 import { Flag } from "@/components/architecture/service/parts";
 import { ErrorNotice } from "@/components/item/ErrorNotice";
 import { AppLink } from "@/components/markdown/AppLink";
+import { PeekLink } from "@/components/peek/TaskLink";
 import { PageHeader } from "@/components/ui/page";
 import { LoadingRows } from "@/components/ui/skeleton";
 import { StackedBar, StatusBadge, tally, toneOf } from "@/components/ui/status";
@@ -37,13 +38,13 @@ function MilestoneRow({ entry, blockers }: { entry: Entry; blockers: Blocker[] }
   const t = tally(tasks.map((task) => task.status));
   const percent = t.total === 0 ? 0 : Math.round((t.done / t.total) * 100);
   return (
-    <tr className="border-t transition-colors hover:bg-accent/50">
+    <tr className="border-t transition-colors hover:bg-muted">
       <th scope="row" className="px-4 py-3.5 text-left font-medium">
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="w-14 shrink-0 font-mono text-xs font-normal text-muted-foreground">{ref}</span>
-          <AppLink href={`/milestones/${ref}`} className="min-w-0 hover:underline">
+          <PeekLink row={row} href={`/milestones/${ref}`} className="min-w-0 hover:underline">
             {row.title ?? row.id}
-          </AppLink>
+          </PeekLink>
           {blockers.length === 0 ? null : (
             <span title={blockerHint(blockers)}>
               <Flag>{blockers.length} blocked</Flag>
@@ -107,7 +108,7 @@ export function MilestoneList() {
       {work.error ? <ErrorNotice error={work.error} /> : null}
       {!work.isPending && !work.error && entries.length === 0 ? <p className="text-sm text-muted-foreground">No milestones yet.</p> : null}
       {entries.length > 0 ? (
-        <div className="slab overflow-x-auto">
+        <div className="rows overflow-x-auto">
           <table className="w-full min-w-[820px] border-collapse text-sm">
             <thead>
               <tr className="text-left text-xs text-muted-foreground">

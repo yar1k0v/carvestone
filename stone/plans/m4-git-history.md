@@ -1,5 +1,5 @@
 ---
-type: plan
+type: document
 title: M-4 git and history requirements
 description: Commit trailers, why, history, timeline, task changed files and staleness, as checkable behaviour. Serves the M-4 task list.
 status: done
@@ -7,6 +7,7 @@ milestone: M-4
 links: [M-4, ADR-1, ADR-6, ADR-10, docs/prd, plans/v1-roadmap]
 created: 2026-10-25
 generated: { by: 'claude-code', at: 2026-10-25 }
+kind: plan
 ---
 
 ## Summary

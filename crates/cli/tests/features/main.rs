@@ -539,3 +539,51 @@ fn skills_install_writes_each_harness_once() {
     assert_eq!(store.read(".claude/skills/stone-design/SKILL.md"), mine);
     assert!(!store.0.join("home").exists());
 }
+
+#[test]
+fn a_user_attribute_goes_to_the_shared_store_and_lists_beside_the_project_one() {
+    let store = Store::new();
+    expect(&store, &[(&["init", "--prefix", "CS"], 0, "")]);
+    store.write("stone/config.yml", "project: t\ntask_prefix: CS\nformat: 3\n");
+    expect(
+        &store,
+        &[
+            (
+                &["new", "attribute", "--title", "Kind", "--set", "values=notes,spec"],
+                0,
+                "attrs/kind",
+            ),
+            (
+                &[
+                    "new",
+                    "attribute",
+                    "--user",
+                    "--title",
+                    "Audience",
+                    "--set",
+                    "values=developers",
+                ],
+                0,
+                "attrs/audience",
+            ),
+            (
+                &["new", "task", "--user", "--title", "Nope"],
+                1,
+                "--user is for attributes",
+            ),
+        ],
+    );
+    assert!(store.0.join("stone/attrs/kind.md").is_file());
+    assert!(
+        !store.0.join("stone/attrs/audience.md").exists(),
+        "--user wrote into the project"
+    );
+    assert!(store.0.join("mem-bank/stone/attrs/audience.md").is_file());
+    assert!(!store.0.join("mem-bank/stone/attrs/kind.md").exists());
+
+    let (code, text) = store.run(&["list", "--type", "attribute"]);
+    assert_eq!(code, 0, "{text}");
+    let line = |id: &str| text.lines().find(|l| l.contains(id)).unwrap_or_default().to_string();
+    assert!(line("attrs/kind").contains("project"), "{text}");
+    assert!(line("attrs/audience").contains("user"), "{text}");
+}

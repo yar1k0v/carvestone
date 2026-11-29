@@ -1,5 +1,5 @@
 ---
-type: doc
+type: document
 title: Planner
 status: stable
 created: 2026-11-11
@@ -9,6 +9,7 @@ components: [arch/carvestone/stone/core, arch/carvestone/stone/store, arch/carve
 links: [ADR-4, ADR-5, ADR-6, ADR-14]
 verified: [{ by: claude-code, at: '2026-11-28T13:37:41+00:00' }]
 level: feature
+kind: doc
 ---
 
 Stone keeps tasks, milestones, plans and decisions as one markdown file each, in `stone/`.

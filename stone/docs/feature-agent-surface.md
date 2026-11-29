@@ -1,5 +1,5 @@
 ---
-type: doc
+type: document
 title: Agent surface
 status: draft
 created: 2026-11-11
@@ -9,6 +9,7 @@ components: [arch/carvestone/stone/cli, arch/carvestone/stone/mcp, arch/carvesto
 links: [ADR-7, ADR-21]
 verified: [{ by: claude-code, at: '2026-11-28T13:37:37+00:00' }]
 level: feature
+kind: doc
 ---
 
 Agents use the `stone` CLI. Stone answers in small results with ids and line ranges.

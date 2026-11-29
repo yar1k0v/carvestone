@@ -1,12 +1,14 @@
+import { Link2 } from "lucide-react";
 import { type ComponentProps, type ReactNode, isValidElement, useEffect, useMemo } from "react";
 import ReactMarkdown, { type Components, type Options, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { C4View } from "@/components/c4/C4View";
 import { isC4 } from "@/components/c4/parse";
+import type { ParagraphLink } from "@/components/connected/connected";
 import { Mermaid } from "./Mermaid";
 import { codeHref, type Resolved, type Resolver } from "./links";
 import { internalClick } from "./nav";
-import { CODE_SCHEME, WIKI_SCHEME, headingIds, wikilinks } from "./remark";
+import { CODE_SCHEME, WIKI_SCHEME, headingIds, paragraphAnchors, wikilinks } from "./remark";
 
 export interface MarkdownProps {
   source: string;
@@ -19,6 +21,8 @@ export interface MarkdownProps {
   activeAnchor?: string;
   /** Smaller text for a side panel; the default is set for reading. */
   compact?: boolean;
+  /** The links of each anchored paragraph, by its anchor (`^id`), shown under it. */
+  paragraphLinks?: Map<string, ParagraphLink[]>;
 }
 
 const HEADING_CLASS: Record<string, string> = {
@@ -64,14 +68,12 @@ const STATIC: Components = {
   h4: heading("h4"),
   h5: heading("h5"),
   h6: heading("h6"),
-  p: ({ children }) => <p className="my-[0.9em]">{children}</p>,
   ul: ({ children, className }) => (
     <ul className={`my-[0.9em] list-disc pl-6 marker:text-muted-foreground ${className?.includes("contains-task-list") ? "list-none pl-1" : ""}`}>
       {children}
     </ul>
   ),
   ol: ({ children }) => <ol className="my-[0.9em] list-decimal pl-6 marker:text-muted-foreground">{children}</ol>,
-  li: ({ children }) => <li className="my-[0.35em] pl-1">{children}</li>,
   blockquote: ({ children }) => (
     <blockquote className="my-[1.1em] border-l-2 pl-4 text-muted-foreground">{children}</blockquote>
   ),
@@ -100,6 +102,42 @@ const STATIC: Components = {
       <span className="text-muted-foreground">[image: {alt ?? "external"}]</span>
     ),
 };
+
+/** The links of one paragraph, on a muted line under it. */
+function ParagraphLinks({ links, onNavigate }: { links: ParagraphLink[]; onNavigate?: (href: string) => void }) {
+  return (
+    <span className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[0.8125rem] leading-5 text-muted-foreground">
+      <Link2 aria-hidden className="size-3.5 shrink-0 translate-y-[2px]" />
+      {links.map((link) => (
+        <a key={link.key} href={link.href} title={link.hint} className="hover:text-primary hover:underline" onClick={internalClick(onNavigate, link.href)}>
+          {link.title}
+        </a>
+      ))}
+    </span>
+  );
+}
+
+/** A paragraph or list item; one the remark plugin marked with an anchor (`^id`) shows its links under it. */
+function makeBlocks({ paragraphLinks, onNavigate }: Pick<MarkdownProps, "paragraphLinks" | "onNavigate">): Pick<Components, "p" | "li"> {
+  const linksOf = (id: string | undefined) => {
+    const links = id?.startsWith("^") ? paragraphLinks?.get(id) : undefined;
+    return links === undefined || links.length === 0 ? null : <ParagraphLinks links={links} onNavigate={onNavigate} />;
+  };
+  return {
+    p: ({ id, children }) => (
+      <p id={id} className="my-[0.9em] scroll-mt-6">
+        {children}
+        {linksOf(id)}
+      </p>
+    ),
+    li: ({ id, children }) => (
+      <li id={id} className="my-[0.35em] scroll-mt-6 pl-1">
+        {children}
+        {linksOf(id)}
+      </li>
+    ),
+  };
+}
 
 function urlTransform(url: string): string {
   return url.startsWith(WIKI_SCHEME) || url.startsWith(CODE_SCHEME) ? url : defaultUrlTransform(url);
@@ -190,14 +228,19 @@ function makeLink({ resolver, fromId, onNavigate }: Pick<MarkdownProps, "resolve
 }
 
 /** GitHub-flavoured markdown with the engine's heading anchors, wikilinks, code chips and Mermaid. */
-export function Markdown({ source, resolver, fromId, onNavigate, activeAnchor, compact }: MarkdownProps) {
+export function Markdown({ source, resolver, fromId, onNavigate, activeAnchor, compact, paragraphLinks }: MarkdownProps) {
   const plugins = useMemo<NonNullable<Options["remarkPlugins"]>>(
-    () => [remarkGfm, wikilinks, headingIds(source)],
+    () => [remarkGfm, paragraphAnchors, wikilinks, headingIds(source)],
     [source],
   );
   const components = useMemo<Components>(
-    () => ({ ...STATIC, a: makeLink({ resolver, fromId, onNavigate }), code: makeCode({ resolver, onNavigate }) }),
-    [resolver, fromId, onNavigate],
+    () => ({
+      ...STATIC,
+      ...makeBlocks({ paragraphLinks, onNavigate }),
+      a: makeLink({ resolver, fromId, onNavigate }),
+      code: makeCode({ resolver, onNavigate }),
+    }),
+    [resolver, fromId, onNavigate, paragraphLinks],
   );
 
   useEffect(() => {

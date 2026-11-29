@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use carvestone_core::{IdScheme, ItemType};
+use carvestone_core::{DocKind, IdScheme, ItemType};
 use serde_norway::{Mapping, Value};
 
 use crate::store::StoreError;
@@ -178,20 +178,21 @@ impl Config {
         self.finished_statuses().iter().any(|known| known == status)
     }
 
-    pub fn statuses_for(&self, t: ItemType) -> Vec<String> {
+    /// The statuses an item may take; a document's depend on its kind (`None` is a doc).
+    pub fn statuses_for(&self, t: ItemType, kind: Option<DocKind>) -> Vec<String> {
         match t {
             ItemType::Task => self.statuses.clone(),
             ItemType::Milestone => self.milestone_statuses.clone(),
-            ItemType::Plan => self.plan_statuses.clone(),
+            ItemType::Document if kind == Some(DocKind::Plan) => self.plan_statuses.clone(),
             ItemType::Decision => self.decision_statuses.clone(),
-            ItemType::Doc | ItemType::Reference | ItemType::System | ItemType::Container | ItemType::Component => {
+            ItemType::Document | ItemType::System | ItemType::Container | ItemType::Component => {
                 ["draft", "stable", "deprecated"]
                     .iter()
                     .map(|s| s.to_string())
                     .collect()
             }
-            // Memories have no status.
-            ItemType::Memory => Vec::new(),
+            // Memories and attributes have no status.
+            ItemType::Memory | ItemType::Attribute | ItemType::Template => Vec::new(),
         }
     }
 }

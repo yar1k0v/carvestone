@@ -1,6 +1,6 @@
 //! `stone new`: build the file text, then allocate the number and create the file under one lock.
 
-use carvestone_core::{IdScheme, ItemId, ItemType, NumberedKind, sections, set_section};
+use carvestone_core::{DocKind, IdScheme, ItemId, ItemType, NumberedKind, STORE_FORMAT, sections, set_section};
 use carvestone_store::store::item_from_document;
 use carvestone_store::{Config, Document, FrontmatterError, StoreError};
 
@@ -10,7 +10,61 @@ use crate::index_file;
 use crate::repo::{EngineError, Repo};
 use crate::resolve::Snapshot;
 
-const TYPE_NAMES: &str = "doc, plan, task, milestone, decision, reference, system, container, component";
+const TYPE_NAMES: &str =
+    "document, doc, plan, task, milestone, decision, reference, system, container, component, attribute, template";
+
+/// How a new item is written: its `type:` line and, for a document, its kind.
+struct Shape {
+    ty: ItemType,
+    /// The `type:` value: the type name, or the kind for a document in a store older than format 3.
+    type_name: &'static str,
+    /// The kind a document carries; `None` for other types.
+    kind: Option<DocKind>,
+    /// The `kind:` value to write; `None` where the `type:` line already says it.
+    kind_line: Option<String>,
+}
+
+/// The shape of a new item of `label` (a type name, or doc, plan or reference). A document gets
+/// `type: document` and its `kind` in a format-3 store and the old `type: <kind>` in an older one,
+/// so `stone new` never raises a store's format by itself; `stone migrate` does.
+fn shape_of(config: &Config, req: &NewItem) -> Result<Shape, EngineError> {
+    let (ty, label_kind) = ItemType::from_label(&req.type_name)
+        .ok_or_else(|| EngineError::Invalid(format!("unknown type `{}`; one of {TYPE_NAMES}", req.type_name)))?;
+    if ty != ItemType::Document {
+        return Ok(Shape {
+            ty,
+            type_name: ty.as_str(),
+            kind: None,
+            kind_line: None,
+        });
+    }
+    let set_kind = req.set.iter().rev().find_map(|(key, value)| match value {
+        SetValue::Text(text) if key == "kind" => Some(text.trim().to_string()),
+        _ => None,
+    });
+    let kind_text = set_kind.unwrap_or_else(|| label_kind.unwrap_or(DocKind::Doc).as_str().to_string());
+    let kind = DocKind::of(Some(&kind_text));
+    if config.format >= STORE_FORMAT {
+        return Ok(Shape {
+            ty,
+            type_name: ty.as_str(),
+            kind: Some(kind),
+            kind_line: Some(kind_text),
+        });
+    }
+    if DocKind::from_name(&kind_text).is_none() {
+        return Err(EngineError::Invalid(format!(
+            "kind `{kind_text}` needs store format {STORE_FORMAT}, and this store is format {}; run `stone migrate` first",
+            config.format
+        )));
+    }
+    Ok(Shape {
+        ty,
+        type_name: kind.as_str(),
+        kind: Some(kind),
+        kind_line: None,
+    })
+}
 
 /// Where the new file goes: a slug id is known now, a numbered id only under the lock.
 enum Target {
@@ -89,34 +143,121 @@ fn slug_of(ty: ItemType, req: &NewItem) -> Result<String, EngineError> {
     }
 }
 
+/// What a document takes from the template it is made from.
+struct FromTemplate {
+    /// The template's name, its slug: the document's `template` field.
+    name: String,
+    /// The template's body: the sections the document starts with.
+    body: String,
+    /// The template's default `attributes`, each `name=value`.
+    attributes: Vec<String>,
+}
+
+/// The template a new item names in `template` (from `--template`), matched by slug or title
+/// ignoring case; `None` when it names none. Only a document is made from a template.
+fn template_of(snapshot: &Snapshot, ty: ItemType, req: &NewItem) -> Result<Option<FromTemplate>, EngineError> {
+    let Some(wanted) = req.set.iter().rev().find_map(|(key, value)| match value {
+        SetValue::Text(text) if key == "template" => Some(text.trim().to_string()),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+    if ty != ItemType::Document {
+        return Err(EngineError::Invalid(format!(
+            "only a document is made from a template; a {} starts from its own sections",
+            ty.as_str()
+        )));
+    }
+    let templates: Vec<(&str, &carvestone_core::Item)> = snapshot
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let item = entry.item.as_ref()?;
+            (item.item_type() == Some(ItemType::Template))
+                .then(|| (entry.id.as_str().rsplit('/').next().unwrap_or_default(), item))
+        })
+        .collect();
+    let found = templates.iter().find(|(name, item)| {
+        name.eq_ignore_ascii_case(&wanted)
+            || item
+                .fields
+                .title
+                .as_deref()
+                .is_some_and(|title| title.trim().eq_ignore_ascii_case(&wanted))
+    });
+    let Some((name, item)) = found else {
+        let known: Vec<&str> = templates.iter().map(|(name, _)| *name).collect();
+        return Err(EngineError::Invalid(if known.is_empty() {
+            format!("no template `{wanted}`; this store has none, make one with `stone new template`")
+        } else {
+            format!("no template `{wanted}`; use one of: {}", known.join(", "))
+        }));
+    };
+    Ok(Some(FromTemplate {
+        name: name.to_string(),
+        body: item.body.clone(),
+        attributes: item.fields.attributes.clone(),
+    }))
+}
+
 fn build_text(
     snapshot: &Snapshot,
     config: &Config,
-    ty: ItemType,
+    shape: &Shape,
     req: &NewItem,
     by: &str,
+    from: Option<&FromTemplate>,
 ) -> Result<String, EngineError> {
-    let mut text = format!("---\ntype: {}\n---\n", ty.as_str());
+    let ty = shape.ty;
+    let mut text = format!("---\ntype: {}\n---\n", shape.type_name);
     for heading in template(ty) {
         text.push_str(&format!("\n## {heading}\n"));
     }
     let mut doc = Document::parse(&text)?;
-    let ctx = SetCtx { snapshot, config, ty };
-    apply_set(&ctx, &mut doc, "title", req.title.trim())?;
-    let status = if ty == ItemType::Task {
-        "todo".to_string()
-    } else {
-        config
-            .statuses_for(ty)
-            .into_iter()
-            .next()
-            .ok_or_else(|| EngineError::Invalid(format!("no statuses are configured for a {}", ty.as_str())))?
+    if let Some(from) = from {
+        doc.body = if from.body.starts_with('\n') || from.body.starts_with("\r\n") {
+            from.body.clone()
+        } else {
+            format!("\n{}", from.body)
+        };
+    }
+    if let Some(kind) = &shape.kind_line {
+        doc.set("kind", serde_norway::Value::String(kind.clone()))?;
+    }
+    let ctx = SetCtx {
+        snapshot,
+        config,
+        ty,
+        kind: shape.kind,
     };
-    apply_set(&ctx, &mut doc, "status", &status)?;
+    apply_set(&ctx, &mut doc, "title", req.title.trim())?;
+    // An attribute or a template has no workflow, so it gets no status.
+    if !matches!(ty, ItemType::Attribute | ItemType::Template) {
+        let status = if ty == ItemType::Task {
+            "todo".to_string()
+        } else {
+            config
+                .statuses_for(ty, shape.kind)
+                .into_iter()
+                .next()
+                .ok_or_else(|| EngineError::Invalid(format!("no statuses are configured for a {}", ty.as_str())))?
+        };
+        apply_set(&ctx, &mut doc, "status", &status)?;
+    }
     let created = now();
     apply_set(&ctx, &mut doc, "created", &created)?;
     doc.set("generated", stamp_value(by, &created))?;
-    for (key, value) in &req.set {
+    if let Some(from) = from {
+        doc.set("template", serde_norway::Value::String(from.name.clone()))?;
+        if !from.attributes.is_empty() {
+            apply_value(&ctx, &mut doc, "attributes", &SetValue::List(from.attributes.clone()))?;
+        }
+    }
+    // The `type:` line of an older store already names the kind.
+    let kind_in_type = shape.kind.is_some() && shape.kind_line.is_none();
+    // The template's own name is written above, as its slug.
+    let skip = |key: &str| (kind_in_type && key == "kind") || (from.is_some() && key == "template");
+    for (key, value) in req.set.iter().filter(|(key, _)| !skip(key)) {
         apply_value(&ctx, &mut doc, key, value)?;
     }
     add_links(&snapshot.scheme, &mut doc, &req.links)?;
@@ -237,12 +378,20 @@ fn next_label(scheme: &IdScheme, kind: NumberedKind) -> (String, String) {
 
 impl Repo {
     pub fn create(&self, req: &NewItem, dry_run: bool) -> Result<Written, EngineError> {
-        let ty = ItemType::from_name(&req.type_name)
-            .ok_or_else(|| EngineError::Invalid(format!("unknown type `{}`; one of {TYPE_NAMES}", req.type_name)))?;
+        let shape = shape_of(&self.store.config, req)?;
+        let ty = shape.ty;
         if ty == ItemType::Memory {
             return Err(EngineError::Invalid(
                 "memories are written by stone remember, not stone new".into(),
             ));
+        }
+        // An older stone cannot read an attribute or a template item, so it needs a migrated store.
+        if matches!(ty, ItemType::Attribute | ItemType::Template) && self.store.config.format < STORE_FORMAT {
+            return Err(EngineError::Invalid(format!(
+                "a {} needs store format {STORE_FORMAT}, and this store is format {}; run `stone migrate` first",
+                ty.as_str(),
+                self.store.config.format
+            )));
         }
         if req.title.trim().is_empty() {
             return Err(EngineError::Invalid("a title is required; pass --title".into()));
@@ -262,12 +411,16 @@ impl Repo {
                 }
                 Target::Numbered(kind)
             }
-            None => Target::Slug(ItemId::from_path(&format!("{}/{}", ty.folder(), slug_of(ty, req)?))),
+            None => {
+                let folder = shape.kind.map_or(ty.folder(), DocKind::folder);
+                Target::Slug(ItemId::from_path(&format!("{folder}/{}", slug_of(ty, req)?)))
+            }
         };
         let by = stamp_by(self)?;
         // Read before the lock and used only to validate relations: it never decides an id or the text of the file.
         let snapshot = self.snapshot()?;
-        let text = build_text(&snapshot, &self.store.config, ty, req, &by)?;
+        let from = template_of(&snapshot, ty, req)?;
+        let text = build_text(&snapshot, &self.store.config, &shape, req, &by, from.as_ref())?;
         let scheme = self.store.config.scheme();
 
         if dry_run {

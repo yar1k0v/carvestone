@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use carvestone_core::section::{code_span_ranges, lines};
-use carvestone_core::{ItemType, body_links};
+use carvestone_core::{DocKind, Item, ItemType, body_links};
 use carvestone_store::Entry;
 use globset::GlobSet;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -40,11 +40,13 @@ pub struct Stale {
 }
 
 /// Whether `stale` applies to this type at all.
-pub(crate) fn can_be_stale(ty: Option<ItemType>) -> bool {
-    matches!(
-        ty,
-        Some(ItemType::Doc | ItemType::Reference | ItemType::System | ItemType::Container | ItemType::Component)
-    )
+/// Docs, references and arch items; a plan is not.
+pub(crate) fn can_be_stale(item: &Item) -> bool {
+    item.doc_kind().is_some_and(|kind| kind != DocKind::Plan)
+        || matches!(
+            item.item_type(),
+            Some(ItemType::System | ItemType::Container | ItemType::Component)
+        )
 }
 
 /// The day a stamp or `stale_after` text names: its first ten characters, `YYYY-MM-DD`.
@@ -282,7 +284,7 @@ fn find(
 
     for entry in entries {
         let Some(item) = &entry.item else { continue };
-        if !is_plain(entry) && !can_be_stale(item.item_type()) {
+        if !is_plain(entry) && !can_be_stale(item) {
             continue;
         }
         let id = entry.id.as_str().to_string();

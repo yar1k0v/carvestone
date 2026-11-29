@@ -70,3 +70,49 @@ fn a_question_finds_its_feature_with_the_product_and_business_above() {
     assert!(ids(&answer, Level::Product).contains(&"docs/prod"));
     assert!(ids(&answer, Level::Business).contains(&"docs/biz"));
 }
+
+/// The most items a context path holds by default (`answer::PATH_CAP_DEFAULT`, crate-private).
+const PATH_ITEMS: usize = 12;
+
+/// A doc whose one paragraph links `links` and a code symbol; the tasks share no word with it.
+fn anchored(links: &str) -> Store {
+    let store = Store::new();
+    store.write("stone/config.yml", "project: t\ntask_prefix: CS\ncode_roots: [src/]\n");
+    store.write("src/x.rs", "pub struct Foo {\n    pub a: u32,\n}\n");
+    store.write(
+        "stone/docs/zebra.md",
+        &format!(
+            "---\ntype: doc\ntitle: Zebra crossing\n---\n\n## Rules\n\nA zebra crossing needs lights. <!-- ^ab12 {links} code:src/x.rs#Foo -->\n"
+        ),
+    );
+    for n in 1..=5 {
+        store.write(
+            &format!("stone/tasks/CS-{n}.md"),
+            "---\ntype: task\ntitle: Paint\nstatus: todo\n---\n\n## Description\n\nPaint it.\n",
+        );
+    }
+    store
+}
+
+#[test]
+fn an_id_puts_its_paragraph_targets_on_the_path() {
+    let store = anchored("CS-1");
+    let answer = context(&store.repo(), "docs/zebra").unwrap();
+    let ids: Vec<&str> = answer.path.iter().map(|item| item.id.as_str()).collect();
+    assert!(ids.iter().any(|id| id.ends_with("CS-1")), "{ids:?}");
+    assert!(ids.iter().any(|id| id.contains("src/x.rs")), "{ids:?}");
+}
+
+#[test]
+fn a_question_adds_at_most_three_paragraph_targets_within_the_cap() {
+    let store = anchored("CS-1 CS-2 CS-3 CS-4 CS-5");
+    let answer = context(&store.repo(), "zebra crossing").unwrap();
+    let ids: Vec<&str> = answer.path.iter().map(|item| item.id.as_str()).collect();
+    assert!(ids.iter().any(|id| id.ends_with("docs/zebra")), "{ids:?}");
+    let targets = ids
+        .iter()
+        .filter(|id| id.contains("CS-") || id.contains("src/x.rs"))
+        .count();
+    assert!((1..=3).contains(&targets), "{ids:?}");
+    assert!(answer.path.len() <= PATH_ITEMS, "{ids:?}");
+}

@@ -1,5 +1,5 @@
 ---
-type: plan
+type: document
 title: M-2 search requirements
 description: Section-level search, backlinks and the Backlog.md task importer, as checkable behaviour. Serves the M-2 task list.
 status: done
@@ -7,6 +7,7 @@ milestone: M-2
 links: [M-2, ADR-1, ADR-7, ADR-5, docs/prd, plans/v1-roadmap]
 created: 2026-10-25
 generated: { by: claude-code, at: 2026-11-07 }
+kind: plan
 ---
 
 ## Summary

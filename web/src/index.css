@@ -25,6 +25,7 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
+  --color-sunk: var(--sunk);
   --color-st-todo: var(--st-todo);
   --color-st-draft: var(--st-draft);
   --color-st-progress: var(--st-progress);
@@ -32,6 +33,7 @@
   --color-st-done: var(--st-done);
   --color-st-blocked: var(--st-blocked);
   --color-st-archived: var(--st-archived);
+  --color-st-warn: var(--st-warn);
   --color-st-todo-soft: var(--st-todo-soft);
   --color-st-draft-soft: var(--st-draft-soft);
   --color-st-progress-soft: var(--st-progress-soft);
@@ -39,34 +41,36 @@
   --color-st-done-soft: var(--st-done-soft);
   --color-st-blocked-soft: var(--st-blocked-soft);
   --color-st-archived-soft: var(--st-archived-soft);
+  --color-st-warn-soft: var(--st-warn-soft);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* Lapis on warm paper; each status is text on its own soft ground. */
+/* ADR-23: white canvas, soft grey sidebar; lapis marks selection and actions; each status is text on its own soft ground. */
 :root {
   --radius: 0.5rem;
-  --background: #f4f5f3;
-  --foreground: #16191d;
+  --background: #ffffff;
+  --foreground: #1d1d1b;
   --card: #ffffff;
-  --card-foreground: #16191d;
+  --card-foreground: #1d1d1b;
   --popover: #ffffff;
-  --popover-foreground: #16191d;
+  --popover-foreground: #1d1d1b;
   --primary: #2444b8;
   --primary-foreground: #ffffff;
-  --secondary: #eceeea;
-  --secondary-foreground: #16191d;
-  --muted: #eceeea;
-  --muted-foreground: #555d66;
-  --accent: #e6eaf8;
+  --secondary: #efefec;
+  --secondary-foreground: #1d1d1b;
+  --muted: #efefec;
+  --muted-foreground: #62625c;
+  --accent: #e9edfb;
   --accent-foreground: #2444b8;
   --destructive: #b42318;
-  --border: #dde0dc;
-  --input: #dde0dc;
+  --border: #e8e8e4;
+  --input: #e8e8e4;
   --ring: #2444b8;
-  --sidebar: #ffffff;
+  --sidebar: #f7f7f5;
+  --sunk: #f7f7f5;
   --st-todo: #4a5159;
   --st-draft: oklch(0.56 0.015 70);
   --st-progress: #2444b8;
@@ -74,49 +78,54 @@
   --st-done: #1e6b43;
   --st-blocked: #93320f;
   --st-archived: #4a5159;
-  --st-todo-soft: #eceeea;
-  --st-draft-soft: #eceeea;
+  --st-warn: #7a4f00;
+  --st-todo-soft: #eeeeeb;
+  --st-draft-soft: #eeeeeb;
   --st-progress-soft: #e6eaf8;
   --st-review-soft: #efe6f7;
   --st-done-soft: #e3f1e9;
   --st-blocked-soft: #fbe9e0;
-  --st-archived-soft: #eceeea;
+  --st-archived-soft: #eeeeeb;
+  --st-warn-soft: #fbf1d9;
 }
 
 .dark {
-  --background: #111315;
-  --foreground: #eceef0;
-  --card: #1a1d20;
-  --card-foreground: #eceef0;
-  --popover: #1a1d20;
-  --popover-foreground: #eceef0;
+  --background: #18191b;
+  --foreground: #e9e9e6;
+  --card: #232528;
+  --card-foreground: #e9e9e6;
+  --popover: #222427;
+  --popover-foreground: #e9e9e6;
   --primary: #8fb0ff;
-  --primary-foreground: #111315;
-  --secondary: #2c3136;
-  --secondary-foreground: #eceef0;
-  --muted: #2c3136;
-  --muted-foreground: #a0a8b0;
-  --accent: #1f2b47;
-  --accent-foreground: #8fb0ff;
+  --primary-foreground: #10131a;
+  --secondary: #2a2c30;
+  --secondary-foreground: #e9e9e6;
+  --muted: #2a2c30;
+  --muted-foreground: #a5a59e;
+  --accent: #232d48;
+  --accent-foreground: #b3c8ff;
   --destructive: #f97066;
-  --border: #2c3136;
-  --input: #2c3136;
+  --border: #2e3033;
+  --input: #2e3033;
   --ring: #8fb0ff;
-  --sidebar: #1a1d20;
-  --st-todo: oklch(0.74 0.015 75);
+  --sidebar: #1e1f22;
+  --sunk: #1e1f22;
+  --st-todo: #b9b9b2;
   --st-draft: oklch(0.66 0.012 75);
-  --st-progress: oklch(0.8 0.12 78);
-  --st-review: oklch(0.76 0.11 305);
-  --st-done: oklch(0.76 0.11 150);
-  --st-blocked: oklch(0.72 0.15 35);
+  --st-progress: #9db9ff;
+  --st-review: #cfaaf3;
+  --st-done: #86d3a5;
+  --st-blocked: #f29b6e;
   --st-archived: oklch(0.56 0.01 70);
-  --st-todo-soft: color-mix(in oklab, var(--st-todo) 16%, transparent);
-  --st-draft-soft: color-mix(in oklab, var(--st-draft) 16%, transparent);
-  --st-progress-soft: color-mix(in oklab, var(--st-progress) 16%, transparent);
-  --st-review-soft: color-mix(in oklab, var(--st-review) 16%, transparent);
-  --st-done-soft: color-mix(in oklab, var(--st-done) 16%, transparent);
-  --st-blocked-soft: color-mix(in oklab, var(--st-blocked) 16%, transparent);
-  --st-archived-soft: color-mix(in oklab, var(--st-archived) 16%, transparent);
+  --st-warn: #e6bb52;
+  --st-todo-soft: #2a2c30;
+  --st-draft-soft: #2a2c30;
+  --st-progress-soft: #232d48;
+  --st-review-soft: #2f2542;
+  --st-done-soft: #1c3529;
+  --st-blocked-soft: #3b251c;
+  --st-archived-soft: #2a2c30;
+  --st-warn-soft: #392f16;
 }
 
 @layer base {
@@ -155,6 +164,11 @@
   line-height: 1.25rem;
   font-weight: 500;
   color: var(--muted-foreground);
+}
+
+/* A list without a card box: a hairline above and below; rows add `divide-y` between them. */
+@utility rows {
+  border-block: 1px solid var(--border);
 }
 
 /* A plain card: a 1px border and no shadow. */

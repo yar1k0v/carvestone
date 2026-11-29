@@ -3,6 +3,8 @@ import { type ReactNode, useMemo } from "react";
 import type { ItemView } from "@/api/types/ItemView";
 import type { ListRow } from "@/api/types/ListRow";
 import { Answer, Block, Empty, Tag, link } from "@/components/architecture/service/parts";
+import { ConnectedColumn } from "@/components/connected/ConnectedColumn";
+import { paragraphLinksOf } from "@/components/connected/connected";
 import { type Connection, connectionsOf } from "@/components/docs/connections";
 import { dropTitle } from "@/components/docs/lead";
 import { ErrorNotice } from "@/components/item/ErrorNotice";
@@ -10,10 +12,9 @@ import { ChangedFiles } from "@/components/item/Extras";
 import { isItemView, useCachedRow, useItemQuery } from "@/components/item/useItem";
 import { AppLink } from "@/components/markdown/AppLink";
 import { Markdown } from "@/components/markdown/Markdown";
-import { type Resolver, taskHref } from "@/components/markdown/links";
+import { type Resolver, hrefFor, taskHref } from "@/components/markdown/links";
 import { useGo, useItemRows, useResolver } from "@/components/markdown/useResolver";
 import { textField } from "@/components/planning/progress";
-import { featureHref } from "@/components/product/model";
 import { PageHeader } from "@/components/ui/page";
 import { Loading } from "@/components/ui/skeleton";
 import { PriorityBadge, StatusBadge } from "@/components/ui/status";
@@ -118,7 +119,7 @@ function Features({ item }: { item: ItemView }) {
       <ul>
         {features.rows.map((feature) => (
           <li key={feature.id} className="flex items-baseline gap-2 py-0.5">
-            <AppLink href={featureHref(feature.id)} className={link}>
+            <AppLink href={hrefFor(feature.id)} className={link}>
               {feature.title}
             </AppLink>
             {feature.via === undefined ? null : <Tag title={`Nothing links the two. They share ${feature.via}.`}>Related</Tag>}
@@ -145,7 +146,7 @@ export function WorkRef({ value, store, resolver, empty, className = link }: { v
 
 function Links({ label, rows }: { label: string; rows: Connection[] }) {
   return (
-    <ul aria-label={label} className="slab divide-y overflow-hidden">
+    <ul aria-label={label} className="rows divide-y overflow-hidden">
       {rows.map((row) => (
         <li key={row.key} className="px-3.5 py-2 text-sm">
           <AppLink href={row.href} title={row.hint} className="font-medium hover:text-primary">
@@ -187,6 +188,7 @@ function Task({ item }: { item: ItemView }) {
       }),
     [item, body, all, resolver],
   );
+  const paragraphLinks = useMemo(() => paragraphLinksOf(item.links, all), [item.links, all]);
   const commits = useTaskCommits(item.id);
   const changed = item.changed_files ?? [];
   const closed = textField(item.fields, "closed");
@@ -195,7 +197,7 @@ function Task({ item }: { item: ItemView }) {
   return (
     <article className="pb-8">
       <PageHeader eyebrow={item.short ?? item.id} title={title} className="mb-4" />
-      <dl aria-label="Task summary" className="slab divide-y">
+      <dl aria-label="Task summary" className="rows divide-y">
         <Fact label="Status">
           <span className="flex flex-wrap items-center gap-2">
             <StatusBadge status={status} />
@@ -254,8 +256,9 @@ function Task({ item }: { item: ItemView }) {
         )}
       </Block>
       <Block id="task-text" title="Task text">
-        {body.trim() === "" ? <Empty>The task has no text.</Empty> : <Markdown source={body} resolver={resolver} fromId={item.id} onNavigate={go} activeAnchor={hash} />}
+        {body.trim() === "" ? <Empty>The task has no text.</Empty> : <Markdown source={body} resolver={resolver} fromId={item.id} onNavigate={go} activeAnchor={hash} paragraphLinks={paragraphLinks} />}
       </Block>
+      <ConnectedColumn item={item} />
     </article>
   );
 }

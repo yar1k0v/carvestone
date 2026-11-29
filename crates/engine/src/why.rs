@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use carvestone_core::ItemType;
+use carvestone_core::{DocKind, ItemType};
 use carvestone_store::Entry;
 use globset::GlobBuilder;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -307,7 +307,7 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
     if let Some(o) = &owner {
         if let Some(entry) = find(&snapshot, &o.id) {
             for link in links_of(entry) {
-                if let Some(target) = target_of(&snapshot, link, ItemType::Decision) {
+                if let Some(target) = target_of(&snapshot, link, is_decision) {
                     lists.add_decision(related(&snapshot, target, "component", 0));
                 }
             }
@@ -420,7 +420,7 @@ fn trailer_lists(snapshot: &Snapshot, named: Named) -> (Lists, Vec<&Entry>) {
                         task_entries.push(entry);
                         lists.tasks.push(rel);
                     }
-                    Some(ItemType::Plan) => lists.plans.push(rel),
+                    _ if is_plan(entry) => lists.plans.push(rel),
                     Some(ItemType::Decision) => lists.decisions.push(rel),
                     _ => lists.docs.push(rel),
                 }
@@ -484,14 +484,14 @@ fn enrich(snapshot: &Snapshot, task: &Entry, lists: &mut Lists) {
         return;
     };
     if let Some(plan) = item.fields.plan.as_deref()
-        && let Some(target) = target_of(snapshot, plan, ItemType::Plan)
+        && let Some(target) = target_of(snapshot, plan, is_plan)
     {
         lists.add_plan(related(snapshot, target, "task", 0));
     }
     for link in &item.fields.links {
-        if let Some(target) = target_of(snapshot, link, ItemType::Decision) {
+        if let Some(target) = target_of(snapshot, link, is_decision) {
             lists.add_decision(related(snapshot, target, "task", 0));
-        } else if let Some(target) = target_of(snapshot, link, ItemType::Plan) {
+        } else if let Some(target) = target_of(snapshot, link, is_plan) {
             lists.add_plan(related(snapshot, target, "task", 0));
         }
     }
@@ -501,11 +501,20 @@ fn item_type(entry: &Entry) -> Option<ItemType> {
     entry.item.as_ref().and_then(|i| i.item_type())
 }
 
+fn is_plan(entry: &Entry) -> bool {
+    entry.item.as_ref().and_then(|i| i.doc_kind()) == Some(DocKind::Plan)
+}
+
+fn is_decision(entry: &Entry) -> bool {
+    item_type(entry) == Some(ItemType::Decision)
+}
+
+/// Docs, references and arch items; a plan is listed with the plans.
 fn is_doc_like(entry: &Entry) -> bool {
     matches!(
         item_type(entry),
-        Some(ItemType::Doc | ItemType::Reference | ItemType::System | ItemType::Container | ItemType::Component)
-    )
+        Some(ItemType::Document | ItemType::System | ItemType::Container | ItemType::Component)
+    ) && !is_plan(entry)
 }
 
 fn links_of(entry: &Entry) -> &[String] {
@@ -524,9 +533,9 @@ fn find<'a>(snapshot: &'a Snapshot, id: &str) -> Option<&'a Entry> {
 }
 
 /// The entry `raw` names when it is of type `wanted`.
-fn target_of<'a>(snapshot: &'a Snapshot, raw: &str, wanted: ItemType) -> Option<&'a Entry> {
+fn target_of<'a>(snapshot: &'a Snapshot, raw: &str, wanted: fn(&Entry) -> bool) -> Option<&'a Entry> {
     let (entry, _) = snapshot.resolve(raw).ok()?;
-    (item_type(entry) == Some(wanted)).then_some(entry)
+    wanted(entry).then_some(entry)
 }
 
 /// Whether any of `raws` names the item `id`.

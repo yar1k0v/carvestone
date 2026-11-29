@@ -196,27 +196,42 @@ impl Store {
         })
     }
 
-    /// Once an item needs store format 2 (a doc level or a `feature`), `stone/config.yml` says so,
-    /// so an older stone refuses to write or check this store instead of misjudging it. Only the
-    /// `format:` line changes. The caller holds the write lock, so the re-read cannot race.
+    /// Once an item needs a newer store format (a doc level or a `feature` needs 2, `type: document`
+    /// needs 3), `stone/config.yml` says so, so an older stone refuses to write or check this store
+    /// instead of misjudging it. The caller holds the write lock.
     fn raise_format(&self, text: &str) -> Result<(), StoreError> {
-        if self.config.format >= STORE_FORMAT {
-            return Ok(());
-        }
         let Ok(doc) = Document::parse(text) else {
             return Ok(());
         };
-        if format_of(doc.get_str("level").as_deref(), doc.get_str("feature").is_some()) < STORE_FORMAT {
-            return Ok(());
+        let need = format_of(
+            doc.get_str("type").as_deref(),
+            doc.get_str("level").as_deref(),
+            doc.get_str("feature").is_some(),
+        );
+        self.write_format(need).map(|_| ())
+    }
+
+    /// Raises `format:` to the format this build writes, as `stone migrate` does once every item is
+    /// in that shape. `true` when the file changed.
+    pub fn raise_format_to_current(&self, lock: &WriteLock) -> Result<bool, StoreError> {
+        lock.check(&self.layout)?;
+        self.write_format(STORE_FORMAT)
+    }
+
+    /// Writes `format: need` into `stone/config.yml` when it says less. Only the `format:` line
+    /// changes. The caller holds the write lock, so the re-read cannot race.
+    fn write_format(&self, need: u32) -> Result<bool, StoreError> {
+        if self.config.format >= need {
+            return Ok(false);
         }
         let path = self.layout.data_dir.join("config.yml");
         let old = fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
         // The item is already saved: a config that does not parse is `check`'s to report, not this save's.
-        if Config::parse(&old).map_or(true, |config| config.format >= STORE_FORMAT) {
-            return Ok(());
+        if Config::parse(&old).map_or(true, |config| config.format >= need) {
+            return Ok(false);
         }
         let nl = eol(&old);
-        let line = format!("format: {STORE_FORMAT}");
+        let line = format!("format: {need}");
         let mut lines: Vec<String> = old.split_inclusive('\n').map(str::to_string).collect();
         match lines.iter().position(|l| l.starts_with("format:")) {
             Some(at) => {
@@ -238,7 +253,8 @@ impl Store {
                 lines.push(format!("{line}{nl}"));
             }
         }
-        write_atomic(&path, &lines.concat())
+        write_atomic(&path, &lines.concat())?;
+        Ok(true)
     }
 
     /// The root `index.md` as it is on disk; `None` when the store has none yet.

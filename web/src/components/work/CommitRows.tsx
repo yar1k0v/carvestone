@@ -21,7 +21,7 @@ export function CommitRows({ commits }: { commits: (TaskCommit | FeatureCommit)[
   return (
     <More rows={commits} limit={SHOWN}>
       {(shown) => (
-        <ul aria-label="Commits" className="slab divide-y overflow-hidden">
+        <ul aria-label="Commits" className="rows divide-y overflow-hidden">
           {shown.map((commit) => (
             <li key={`${commit.repo}:${commit.sha}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3.5 py-2 text-sm">
               <code title={commit.sha} className="shrink-0 font-mono text-xs text-muted-foreground">

@@ -61,10 +61,10 @@ function Links({ entries }: { entries: OutlineEntry[] }) {
   );
 }
 
-/** The right column on a wide screen. */
+/** The top of the right column on a wide screen. */
 export function OnThisPage({ entries }: { entries: OutlineEntry[] }) {
   return (
-    <nav aria-label="On this page" className="sticky top-10 max-h-[calc(100dvh-5rem)] w-[220px] shrink-0 self-start overflow-y-auto">
+    <nav aria-label="On this page">
       <p className="mb-2 text-sm font-medium">On this page</p>
       <Links entries={entries} />
     </nav>

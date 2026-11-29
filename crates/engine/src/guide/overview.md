@@ -12,7 +12,7 @@ Ids: tasks use the project's prefix, milestones `M-n`, decisions `ADR-n`; docs, 
 
 Fix-ups: `stone task remove`, `stone rename`, `stone delete` and `stone renumber` refuse a change that would break links, and say why.
 Writes are safe to repeat: a second run prints `no change`. Agents other than Claude Code set `STONE_AGENT=<name>`.
-Memory: `stone recall "words"` finds lessons earlier sessions left; `stone remember "<lesson>" --category <c>` keeps one; `stone session close --summary "..."` ends a session.
+Memory: `stone recall "words"` finds lessons earlier sessions left; `stone remember "<lesson>" --category <c>` keeps one; `stone remember --kind episode "<summary>"` ends a session.
 Skills: `stone skills install` writes these steps as skills for Claude Code, Codex and other harnesses.
 Library docs are not in stone: use the Docs MCP tool `search_docs` with the version in a component's `libraries`.
 More: `stone instructions <topic>` for plan, do, finish, design or debug. A project can replace any topic with a section of `docs/instructions` headed by the topic's name.

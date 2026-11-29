@@ -16,7 +16,7 @@ use crate::resolve::Snapshot;
 const ROOT_INDEX: &str = "stone/index.md";
 
 /// The folder of each section and its heading, in the order the sections appear.
-const SECTIONS: [(&str, &str); 7] = [
+const SECTIONS: [(&str, &str); 9] = [
     ("docs", "Docs"),
     ("arch", "Architecture"),
     ("decisions", "Decisions"),
@@ -24,6 +24,8 @@ const SECTIONS: [(&str, &str); 7] = [
     ("milestones", "Milestones"),
     ("tasks", "Tasks"),
     ("refs", "References"),
+    ("attrs", "Attributes"),
+    ("templates", "Templates"),
 ];
 
 /// Numbered items sort by number, the others by id as bytes.

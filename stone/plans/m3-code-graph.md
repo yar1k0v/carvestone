@@ -1,5 +1,5 @@
 ---
-type: plan
+type: document
 title: M-3 code graph and architecture requirements
 description: Symbol extraction, per-language resolvers, code queries, modules, drift and scan, as checkable behaviour. Serves the M-3 task list.
 status: done
@@ -7,6 +7,7 @@ milestone: M-3
 links: [M-3, ADR-1, ADR-7, ADR-8, ADR-10, ADR-11, docs/prd, plans/v1-roadmap]
 created: 2026-10-25
 generated: { by: claude-code, at: 2026-11-11 }
+kind: plan
 ---
 
 ## Summary

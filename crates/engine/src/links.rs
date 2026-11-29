@@ -1,9 +1,10 @@
 //! Link rows for the index: relation fields, `[[wikilinks]]`, markdown links
 //! to `.md` files in `stone/`, `[[code:...]]` and the `$link`s of C4 diagram boxes. Targets are stored as
-//! canonical ids when they parse, as written otherwise; `stone check` is what
+//! canonical ids when they parse, as written otherwise. A paragraph anchor comment
+//! (`<!-- ^k3f9 CS-12 -->`) gives rows whose source anchor is the paragraph's; `stone check` is what
 //! reports the unresolved ones.
 
-use carvestone_core::{IdScheme, body_links, diagrams, md_links};
+use carvestone_core::{IdScheme, body_links, diagrams, md_links, para_anchors};
 use carvestone_store::{Config, Entry};
 
 use crate::check_links::{RELATION_KEYS, link_id, relation_values};
@@ -87,7 +88,35 @@ pub fn links_of(ctx: &LinkContext, entry: &Entry, units: &[Unit]) -> Vec<LinkRow
             push(line, "diagram", dst, anchor);
         }
     }
+    // A paragraph's own links start from its anchor, not from the section around it. Code
+    // targets keep the `code` kind, which is what `stone get <file>` reads backlinks from.
+    for para in para_anchors(&item.body, item.body_line) {
+        for target in &para.targets {
+            let (kind, dst_item, dst_anchor) = if target.starts_with("code:") {
+                ("code", target.clone(), None)
+            } else {
+                let (dst, anchor) = canonical(scheme, target);
+                ("paragraph", dst, anchor)
+            };
+            out.push(LinkRow {
+                src_anchor: para.anchor.clone(),
+                dst_item,
+                dst_anchor,
+                kind: kind.to_string(),
+                line: para.line as u32,
+            });
+        }
+    }
     out
+}
+
+/// The links of the entry's anchored paragraphs (`src_anchor` `^id`): kind `paragraph` for a store
+/// target, `code` for a `code:` one, in file order.
+pub fn paragraph_links(ctx: &LinkContext, entry: &Entry) -> Vec<LinkRow> {
+    links_of(ctx, entry, &[])
+        .into_iter()
+        .filter(|row| row.src_anchor.starts_with('^'))
+        .collect()
 }
 
 fn canonical(scheme: &IdScheme, text: &str) -> (String, Option<String>) {

@@ -1,6 +1,8 @@
 //! Changing items: `edit`, and the locked read-modify-write every writer shares.
 
-use carvestone_core::{Actor, ItemType, Section, check_box, remove_section, section_text, sections, set_section};
+use carvestone_core::{
+    Actor, DocKind, ItemType, Section, check_box, remove_section, section_text, sections, set_section,
+};
 use carvestone_store::store::item_from_document;
 use carvestone_store::{Document, Entry, StoreError};
 
@@ -35,6 +37,11 @@ pub struct Edit {
 }
 
 /// The item's type, or a pointer to `stone check` when the file has none that is known.
+/// The kind of the entry's document; `None` for any other type.
+pub(crate) fn doc_kind_of(entry: &Entry) -> Option<DocKind> {
+    entry.item.as_ref().and_then(|item| item.doc_kind())
+}
+
 pub(crate) fn type_of(entry: &Entry) -> Result<ItemType, EngineError> {
     entry
         .item
@@ -306,6 +313,7 @@ impl Repo {
                 snapshot,
                 config: &self.store.config,
                 ty,
+                kind: doc_kind_of(entry),
             };
             let (title, description) = (doc.get_str("title"), doc.get_str("description"));
             let body = doc.body.clone();
@@ -350,11 +358,11 @@ impl Repo {
                 doc.body = add_note(&doc.body, text, &today())?;
             }
             if let Some(by) = &req.verify {
-                if !can_be_stale(Some(ty)) {
+                if !entry.item.as_ref().is_some_and(can_be_stale) {
                     return Err(EngineError::Invalid(format!(
                         "{} is a {}; only docs, references and architecture items take a verified stamp",
                         snapshot.label(entry),
-                        ty.as_str()
+                        entry.item.as_ref().map_or(ty.as_str(), |item| item.type_label())
                     )));
                 }
                 if let Err(e) = by.parse::<Actor>() {

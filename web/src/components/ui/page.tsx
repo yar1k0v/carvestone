@@ -30,7 +30,7 @@ export function PageHeader({
 /** One number with what it counts. */
 export function Stat({ label, value, tone, hint }: { label: string; value: ReactNode; tone?: string; hint?: string }) {
   return (
-    <div className="slab min-w-0 px-4 py-3" title={hint}>
+    <div className="min-w-0" title={hint}>
       <p className="eyebrow truncate">{label}</p>
       <p className={cn("mt-0.5 text-2xl font-semibold tabular-nums tracking-tight", tone)}>{value}</p>
     </div>
@@ -92,7 +92,7 @@ export function Chips<T extends string>({
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className="rounded-md border px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+          className="rounded-[7px] px-2.5 py-[3px] text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground"
         >
           {option.label}
           {option.count === undefined ? null : <span className="ml-1.5 tabular-nums opacity-70">{option.count}</span>}

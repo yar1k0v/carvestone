@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use carvestone_core::{Item, ItemType};
+use carvestone_core::{DocKind, Item, ItemType};
 use carvestone_store::Entry;
 use rusqlite::params;
 use serde::Serialize;
@@ -186,7 +186,7 @@ fn readable(snapshot: &Snapshot) -> BTreeMap<&str, (&Entry, &Item)> {
         .iter()
         .filter_map(|entry| {
             let item = entry.item.as_ref()?;
-            matches!(item.item_type(), Some(ItemType::Doc | ItemType::Decision))
+            (item.doc_kind() == Some(DocKind::Doc) || item.item_type() == Some(ItemType::Decision))
                 .then_some((entry.path.as_str(), (entry, item)))
         })
         .collect()

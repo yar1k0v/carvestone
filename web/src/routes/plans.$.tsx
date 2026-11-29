@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PlanPage } from "@/components/planning/PlanPage";
+import { DocPage } from "@/components/markdown/DocPage";
 
 export const Route = createFileRoute("/plans/$")({
   component: PlanRoute,
 });
 
+/** A plan opens on the same reading page as a document. */
 function PlanRoute() {
   const { _splat } = Route.useParams();
-  return <PlanPage id={_splat ?? ""} />;
+  return <DocPage docId={`plans/${_splat ?? ""}`} />;
 }

@@ -8,7 +8,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use carvestone_core::{Item, ItemType, section_text, sections};
+use carvestone_core::{DocKind, Item, ItemType, section_text, sections, strip_anchors};
 use carvestone_store::Entry;
 use serde::Serialize;
 
@@ -69,20 +69,27 @@ pub struct Rung {
 /// The rung an item sits on; `None` for a doc without a known level and for a reference.
 pub fn rung_of(item: &Item) -> Option<RungKind> {
     match item.item_type()? {
-        ItemType::Doc => match item.fields.level.as_deref() {
-            Some("business") => Some(RungKind::Business),
-            Some("product") => Some(RungKind::Product),
-            Some("feature") => Some(RungKind::Feature),
-            Some("spec") => Some(RungKind::Spec),
-            Some("hld" | "lld") => Some(RungKind::Arch),
-            _ => None,
+        ItemType::Document => match item.doc_kind()? {
+            DocKind::Plan => Some(RungKind::Spec),
+            DocKind::Reference => None,
+            DocKind::Doc => doc_rung(item.fields.level.as_deref()),
         },
-        ItemType::Plan => Some(RungKind::Spec),
         ItemType::Decision => Some(RungKind::Decision),
         ItemType::System | ItemType::Container | ItemType::Component => Some(RungKind::Arch),
         ItemType::Task | ItemType::Milestone => Some(RungKind::Work),
-        ItemType::Reference => None,
-        ItemType::Memory => None,
+        ItemType::Memory | ItemType::Attribute | ItemType::Template => None,
+    }
+}
+
+/// The rung a doc's `level` names; `None` for no level or an unknown one.
+fn doc_rung(level: Option<&str>) -> Option<RungKind> {
+    match level {
+        Some("business") => Some(RungKind::Business),
+        Some("product") => Some(RungKind::Product),
+        Some("feature") => Some(RungKind::Feature),
+        Some("spec") => Some(RungKind::Spec),
+        Some("hld" | "lld") => Some(RungKind::Arch),
+        _ => None,
     }
 }
 
@@ -93,8 +100,8 @@ pub fn rung_of(item: &Item) -> Option<RungKind> {
 pub fn purpose(item: &Item, label: &str) -> Vec<String> {
     let found = sections(&item.body, item.body_line);
     let anchors: &[&str] = match item.item_type() {
-        Some(ItemType::Doc) => &["why"],
-        Some(ItemType::Plan) => &["goal", "users-and-scenarios"],
+        Some(ItemType::Document) if item.doc_kind() == Some(DocKind::Doc) => &["why"],
+        Some(ItemType::Document) if item.doc_kind() == Some(DocKind::Plan) => &["goal", "users-and-scenarios"],
         Some(ItemType::Milestone) => &["goal"],
         Some(ItemType::System | ItemType::Container | ItemType::Component) => &["responsibilities", "uses"],
         Some(ItemType::Decision) => &["decision"],
@@ -128,9 +135,9 @@ pub fn purpose(item: &Item, label: &str) -> Vec<String> {
 
 fn non_blank(text: &str) -> Vec<String> {
     text.lines()
-        .map(str::trim_end)
+        .map(strip_anchors)
+        .map(|line| line.trim_end().to_string())
         .filter(|line| !line.trim().is_empty())
-        .map(str::to_string)
         .collect()
 }
 

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use carvestone_core::{Fields, Item, ItemId, LIST_KEYS, SCALAR_KEYS, STORE_FORMAT, sections};
+use carvestone_core::{DocKind, Fields, Item, ItemId, ItemType, LIST_KEYS, SCALAR_KEYS, STORE_FORMAT, sections};
 
 use crate::config::Config;
 use crate::frontmatter::{Document, FrontmatterError};
@@ -357,9 +357,16 @@ pub fn item_from_document(id: ItemId, doc: &Document) -> Item {
     }
     fields.generated = doc.get_stamps("generated").ok().and_then(|s| s.into_iter().next());
     fields.verified = doc.get_stamps("verified").unwrap_or_default();
+    let mut type_name = doc.get_str("type");
+    // A store older than format 3 writes `type: doc|plan|reference`: it reads as the document
+    // of that kind, so the rest of stone sees one shape before and after `stone migrate`.
+    if let Some(kind) = type_name.as_deref().and_then(DocKind::from_name) {
+        type_name = Some(ItemType::Document.as_str().to_string());
+        fields.kind = Some(kind.as_str().to_string());
+    }
     Item {
         id,
-        type_name: doc.get_str("type"),
+        type_name,
         fields,
         body: doc.body.clone(),
         body_line: doc.body_line(),

@@ -1,5 +1,5 @@
 ---
-type: doc
+type: document
 title: Product strategy
 status: draft
 created: 2026-11-12T12:35:12+00:00
@@ -7,6 +7,7 @@ generated: { by: claude-code, at: '2026-11-28T15:35:35+00:00' }
 description: 'What Stone works on next and why: five bets, the gap checklist with links, and the order of work.'
 links: [ADR-21, docs/feature-agent-surface, M-18, M-19]
 level: business
+kind: doc
 ---
 Decision proposed to the owner: Stone owns the whole task loop, and proves it outside this repo. Drawn from the day report of 2026-11-11. Status updated on 2026-11-12. Links: [[ADR-21]], [[docs/feature-agent-surface]], [[M-18]], [[M-19]].
 

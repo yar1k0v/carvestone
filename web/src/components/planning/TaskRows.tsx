@@ -8,9 +8,9 @@ export { StatusBadge };
 export function TaskRows({ tasks }: { tasks: ListRow[] }) {
   if (tasks.length === 0) return <p className="text-sm text-muted-foreground">No tasks.</p>;
   return (
-    <ul className="slab divide-y overflow-hidden">
+    <ul className="rows divide-y overflow-hidden">
       {tasks.map((task) => (
-        <li key={task.id} className="flex items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-accent/50">
+        <li key={task.id} className="flex items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-muted">
           <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">{task.short ?? task.id}</span>
           <TaskLink row={task} className="min-w-0 flex-1 truncate hover:underline">
             {task.title ?? task.id}

@@ -1,5 +1,5 @@
 ---
-type: plan
+type: document
 title: M-5 agents requirements
 description: The stone MCP server, shared workflow guides and library hints, as checkable behaviour. Serves the M-5 task list.
 status: done
@@ -7,6 +7,7 @@ milestone: M-5
 links: [M-5, ADR-2, ADR-7, ADR-9, ADR-10, docs/prd, plans/v1-roadmap]
 created: 2026-10-25
 generated: { by: 'claude-code', at: 2026-10-25 }
+kind: plan
 ---
 
 ## Summary

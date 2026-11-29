@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use carvestone_core::{Item, ItemType, first_paragraph, lines, section_text, sections};
+use carvestone_core::{DocKind, Item, first_paragraph, lines, section_text, sections};
 use carvestone_store::Entry;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -28,6 +28,9 @@ const SUMMARY_CHARS: usize = 220;
 const WORDS_PER_MINUTE: usize = 200;
 /// A name shared by fewer docs than this is no group; they read as `other`.
 const MIN_GROUP: usize = 3;
+/// The groups of plans and references, which are never folded into `other`.
+const PLAN_GROUP: &str = "plan";
+const REFERENCE_GROUP: &str = "reference";
 
 /// One doc of the library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -36,7 +39,8 @@ pub struct DocRow {
     pub id: String,
     pub title: String,
     /// The family the doc belongs to: its folder, else the first word of its name (`lld`,
-    /// `feature`, `runbook`); `other` when too few others share it.
+    /// `feature`, `runbook`); `other` when too few others share it. Plans are `plan` and
+    /// references `reference`.
     pub group: String,
     /// What the doc calls itself (`flow`, `component`), from `kind` or a `Kind:` line.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -56,6 +60,15 @@ pub struct DocRow {
     pub status: Option<String>,
     /// A blank to copy, not a document to read.
     pub template: bool,
+    /// The attributes the doc carries, each `name=value` as written (its `kind` is in `kind`);
+    /// left out when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub attributes: Vec<String>,
+    /// The template the doc was made from, as its `template` field names it; left out when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub from_template: Option<String>,
 }
 
 /// The first word of a doc's name, or its folder: `docs/lld-web-map` and `docs/lld/web` are `lld`.
@@ -189,23 +202,44 @@ pub(crate) fn is_template(id: &str, title: &str) -> bool {
     family(id) == "template" || title.trim_start().starts_with('<')
 }
 
-fn row(snapshot: &Snapshot, entry: &Entry, item: &Item, updated: &BTreeMap<String, String>) -> DocRow {
+fn row(
+    snapshot: &Snapshot,
+    entry: &Entry,
+    item: &Item,
+    doc_kind: DocKind,
+    updated: &BTreeMap<String, String>,
+) -> DocRow {
     let id = entry.id.as_str();
     let title = item.fields.title.clone().unwrap_or_else(|| snapshot.label(entry));
+    let group = match doc_kind {
+        DocKind::Doc => family(id).to_lowercase(),
+        DocKind::Plan => PLAN_GROUP.to_string(),
+        DocKind::Reference => REFERENCE_GROUP.to_string(),
+    };
+    // A plan's `kind: plan` names its group, not what it calls itself.
+    let kind = kind_of(item).filter(|kind| DocKind::from_name(kind) != Some(doc_kind) || doc_kind == DocKind::Doc);
     DocRow {
         id: id.to_string(),
-        group: family(id).to_lowercase(),
-        kind: kind_of(item),
+        group,
+        kind,
         summary: summary_of(item),
         updated: updated.get(&entry.path).cloned(),
         minutes: minutes_of(item),
         status: item.fields.status.clone(),
         template: is_template(id, &title),
+        attributes: item
+            .fields
+            .attributes
+            .iter()
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .collect(),
+        from_template: item.fields.template.clone().filter(|t| !t.trim().is_empty()),
         title,
     }
 }
 
-/// Every doc of the store, the most recently changed first.
+/// Every document of the store, plans and references too, the most recently changed first.
 pub fn docs(repo: &Repo) -> Result<Vec<DocRow>, EngineError> {
     let snapshot = repo.snapshot()?;
     let updated = updated_days(repo)?;
@@ -214,7 +248,8 @@ pub fn docs(repo: &Repo) -> Result<Vec<DocRow>, EngineError> {
         .iter()
         .filter_map(|entry| {
             let item = entry.item.as_ref()?;
-            (item.item_type() == Some(ItemType::Doc)).then(|| row(&snapshot, entry, item, &updated))
+            let doc_kind = item.doc_kind()?;
+            Some(row(&snapshot, entry, item, doc_kind, &updated))
         })
         .collect();
     let mut sizes: HashMap<String, usize> = HashMap::new();
@@ -222,7 +257,8 @@ pub fn docs(repo: &Repo) -> Result<Vec<DocRow>, EngineError> {
         *sizes.entry(row.group.clone()).or_default() += 1;
     }
     for row in &mut rows {
-        if sizes.get(&row.group).is_none_or(|size| *size < MIN_GROUP) {
+        let kept = row.group == PLAN_GROUP || row.group == REFERENCE_GROUP;
+        if !kept && sizes.get(&row.group).is_none_or(|size| *size < MIN_GROUP) {
             row.group = "other".to_string();
         }
     }

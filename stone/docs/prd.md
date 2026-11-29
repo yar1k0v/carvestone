@@ -1,10 +1,11 @@
 ---
-type: doc
+type: document
 title: PRD
 description: 'Deprecated: replaced by docs/product-overview and the feature docs (docs/feature-planner, docs/feature-docs, docs/feature-architecture, docs/feature-code-graph, docs/feature-agent-surface). Historic requirements from October 2026.'
 status: deprecated
 generated: { by: claude-code, at: '2026-11-28T13:39:11+00:00' }
 verified: [{ by: claude-code, at: '2026-11-12T16:48:12+00:00' }]
+kind: doc
 ---
 
 # Carvestone — PRD

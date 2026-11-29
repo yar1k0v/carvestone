@@ -105,9 +105,11 @@ pub(crate) fn gaps(repo: &Repo, id: &str, item: &carvestone_core::Item) -> Resul
         out.push("no acceptance criterion; add `- [ ]` lines under ## Acceptance criteria".to_string());
     }
     for criterion in &criteria {
-        if code_span_ranges(&criterion.text).is_empty() {
+        // "Owner check: ..." is done by a person, so it needs no command.
+        let owner_check = criterion.text.trim_start().to_lowercase().starts_with("owner check");
+        if !owner_check && code_span_ranges(&criterion.text).is_empty() {
             out.push(format!(
-                "criterion {} carries no command; put the command in a code span",
+                "criterion {} carries no command; put the command in a code span, or start it with `Owner check:`",
                 criterion.n
             ));
         }

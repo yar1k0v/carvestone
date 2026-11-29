@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use carvestone_core::{ItemType, NumberedKind};
+use carvestone_core::{DocKind, ItemType, NumberedKind, STORE_FORMAT};
 use carvestone_store::{Entry, FrontmatterError};
 use serde::Serialize;
 
@@ -11,7 +11,7 @@ use crate::repo::{EngineError, Repo};
 use crate::resolve::Snapshot;
 use crate::timeline::Date;
 
-const TYPES: &str = "doc, plan, task, milestone, decision, reference, system, container, component, memory";
+const TYPES: &str = "document, task, milestone, decision, system, container, component, memory, attribute, template";
 
 /// How much a finding matters: an error fails `stone check`, a warning only with `--strict`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -81,9 +81,11 @@ impl Repo {
         let snapshot = self.snapshot()?;
         let mut out = Vec::new();
         for entry in &snapshot.entries {
-            entry_problems(&snapshot, entry, &mut out);
+            entry_problems(&snapshot, self.store.config.format, entry, &mut out);
         }
         duplicate_ids(&snapshot, &mut out);
+        attribute_problems(&snapshot, &mut out);
+        template_problems(&snapshot, &mut out);
         crate::check_fields::field_problems(&self.store.config, &snapshot, &mut out);
         crate::check_fields::uses_problems(&snapshot, &mut out);
         let reserved: Vec<String> = self.store.scan_reserved()?.into_iter().map(|(path, _)| path).collect();
@@ -136,7 +138,134 @@ impl Repo {
     }
 }
 
-fn entry_problems(snapshot: &Snapshot, entry: &Entry, out: &mut Vec<Problem>) {
+/// A document's `attributes` entry is `name=value`, and only a document has them. A value that a
+/// project attribute with `values` does not list is a warning; `kind` also allows doc, plan and
+/// reference. Attributes of the shared store are not read, so check answers the same on every machine.
+fn attribute_problems(snapshot: &Snapshot, out: &mut Vec<Problem>) {
+    let allowed: BTreeMap<&str, &[String]> = snapshot
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let item = entry.item.as_ref()?;
+            (item.item_type() == Some(ItemType::Attribute) && !item.fields.values.is_empty()).then(|| {
+                let name = entry.id.as_str().rsplit('/').next().unwrap_or_default();
+                (name, item.fields.values.as_slice())
+            })
+        })
+        .collect();
+    for entry in &snapshot.entries {
+        let Some(item) = &entry.item else { continue };
+        let line_of = |key: &str| entry.doc.as_ref().ok().and_then(|doc| doc.key_line(key)).unwrap_or(1);
+        let path = entry.path.as_str();
+        if item.doc_kind().is_none() && item.item_type() != Some(ItemType::Template) {
+            if !item.fields.attributes.is_empty() {
+                out.push(Problem::new(
+                    path,
+                    line_of("attributes"),
+                    "attribute",
+                    "only a document or a template carries attributes; remove `attributes`",
+                ));
+            }
+            continue;
+        }
+        let mut pairs: Vec<(&str, &str, &str)> = Vec::new();
+        if let Some(kind) = item.fields.kind.as_deref() {
+            pairs.push(("kind", kind.trim(), "kind"));
+        }
+        for text in &item.fields.attributes {
+            match text.split_once('=') {
+                Some((name, value)) if !name.trim().is_empty() && !value.trim().is_empty() => {
+                    pairs.push((name.trim(), value.trim(), "attributes"));
+                }
+                _ => out.push(Problem::new(
+                    path,
+                    line_of("attributes"),
+                    "attribute",
+                    format!("attribute `{text}` is not name=value"),
+                )),
+            }
+        }
+        for (name, value, key) in pairs {
+            let Some(values) = allowed.get(name) else { continue };
+            let built_in = name == "kind" && DocKind::from_name(value).is_some();
+            if !built_in && !values.iter().any(|v| v.trim() == value) {
+                out.push(Problem::warning(
+                    path,
+                    line_of(key),
+                    "attribute",
+                    format!(
+                        "{name} `{value}` is not a value of attribute {name}; use one of: {}",
+                        values.join(", ")
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+/// A document's `template` names a template of the project store, else a warning. When that
+/// template is `strict: true`, each attribute the document carries must be `kind`, one of the
+/// template's `allows` or one of its default `attributes`; any other is a warning.
+fn template_problems(snapshot: &Snapshot, out: &mut Vec<Problem>) {
+    let name_of = |text: &str| text.split_once('=').map(|(name, _)| name.trim().to_string());
+    let templates: BTreeMap<String, (bool, Vec<String>)> = snapshot
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let item = entry.item.as_ref()?;
+            (item.item_type() == Some(ItemType::Template)).then(|| {
+                let name = entry.id.as_str().rsplit('/').next().unwrap_or_default().to_lowercase();
+                let strict = item.fields.strict.as_deref().map(str::trim) == Some("true");
+                let mut allowed: Vec<String> = item.fields.allows.iter().map(|a| a.trim().to_string()).collect();
+                allowed.extend(item.fields.attributes.iter().filter_map(|a| name_of(a)));
+                allowed.sort();
+                allowed.dedup();
+                (name, (strict, allowed))
+            })
+        })
+        .collect();
+    for entry in &snapshot.entries {
+        let Some(item) = &entry.item else { continue };
+        let Some(wanted) = item.fields.template.as_deref().map(str::trim) else {
+            continue;
+        };
+        if item.doc_kind().is_none() {
+            continue;
+        }
+        let line_of = |key: &str| entry.doc.as_ref().ok().and_then(|doc| doc.key_line(key)).unwrap_or(1);
+        let path = entry.path.as_str();
+        let Some((strict, allowed)) = templates.get(&wanted.to_lowercase()) else {
+            out.push(Problem::warning(
+                path,
+                line_of("template"),
+                "template",
+                format!("template `{wanted}` is not a template of this store"),
+            ));
+            continue;
+        };
+        if !strict {
+            continue;
+        }
+        for name in item.fields.attributes.iter().filter_map(|a| name_of(a)) {
+            if name != "kind" && !allowed.contains(&name) {
+                let allowed = if allowed.is_empty() {
+                    "none".to_string()
+                } else {
+                    allowed.join(", ")
+                };
+                out.push(Problem::warning(
+                    path,
+                    line_of("attributes"),
+                    "template",
+                    format!("attribute {name} is not allowed by strict template {wanted}; it allows: {allowed}"),
+                ));
+            }
+        }
+    }
+}
+
+/// `format` is the store format `stone/config.yml` names.
+fn entry_problems(snapshot: &Snapshot, format: u32, entry: &Entry, out: &mut Vec<Problem>) {
     let path = entry.path.as_str();
     let doc = match &entry.doc {
         Err(e) => {
@@ -178,13 +307,29 @@ fn entry_problems(snapshot: &Snapshot, entry: &Entry, out: &mut Vec<Problem>) {
         return;
     };
 
+    // Loading reads an old `type: doc|plan|reference` as a document; a format-3 store should not hold one.
+    if let Some(old) = doc.get_str("type").as_deref().and_then(DocKind::from_name)
+        && format >= STORE_FORMAT
+    {
+        out.push(Problem::new(
+            path,
+            type_line,
+            "type",
+            format!(
+                "write `type: document` and `kind: {}`; `stone migrate` does it for every file",
+                old.as_str()
+            ),
+        ));
+    }
+
     let folder = entry.id.as_str().split_once('/').map(|(f, _)| f);
-    if folder != Some(ty.folder()) {
+    let wanted = item.doc_kind().map_or(ty.folder(), DocKind::folder);
+    if folder != Some(wanted) {
         out.push(Problem::new(
             path,
             type_line,
             "folder",
-            format!("a {name} belongs in stone/{}/", ty.folder()),
+            format!("a {} belongs in stone/{wanted}/", item.type_label()),
         ));
         return;
     }

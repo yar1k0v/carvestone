@@ -11,67 +11,124 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 
-/// The `type` a document declares; decides which folder it lives in.
+/// The `type` an item declares. Doc, plan and reference are one `Document` type; what set them
+/// apart is the document's `kind` (see `DocKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ItemType {
-    Doc,
-    Plan,
+    Document,
     Task,
     Milestone,
     Decision,
-    Reference,
     System,
     Container,
     Component,
     /// One lesson in the shared memory store; written by `stone remember`, never rewritten.
     Memory,
+    /// A named list of allowed values that documents carry, such as `kind`; in the project store
+    /// or the shared store (user level).
+    Attribute,
+    /// The sections, default attributes and allowed attributes a new document starts from, such
+    /// as FRD; `strict` makes the allowed list binding.
+    Template,
 }
 
 impl ItemType {
     pub fn as_str(self) -> &'static str {
         match self {
-            ItemType::Doc => "doc",
-            ItemType::Plan => "plan",
+            ItemType::Document => "document",
             ItemType::Task => "task",
             ItemType::Milestone => "milestone",
             ItemType::Decision => "decision",
-            ItemType::Reference => "reference",
             ItemType::System => "system",
             ItemType::Container => "container",
             ItemType::Component => "component",
             ItemType::Memory => "memory",
+            ItemType::Attribute => "attribute",
+            ItemType::Template => "template",
         }
     }
 
+    /// The folder a new item of this type goes to; a document's folder comes from its kind.
     pub fn folder(self) -> &'static str {
         match self {
-            ItemType::Doc => "docs",
-            ItemType::Plan => "plans",
+            ItemType::Document => DocKind::Doc.folder(),
             ItemType::Task => "tasks",
             ItemType::Milestone => "milestones",
             ItemType::Decision => "decisions",
-            ItemType::Reference => "refs",
             ItemType::System | ItemType::Container | ItemType::Component => "arch",
             ItemType::Memory => "mem",
+            ItemType::Attribute => "attrs",
+            ItemType::Template => "templates",
         }
     }
 
-    /// Inverse of `as_str`; exact, lowercase only.
+    /// Inverse of `as_str`; exact, lowercase only. The old names doc, plan and reference are not
+    /// types any more: `from_label` reads them.
     pub fn from_name(name: &str) -> Option<ItemType> {
         match name {
-            "doc" => Some(ItemType::Doc),
-            "plan" => Some(ItemType::Plan),
+            "document" => Some(ItemType::Document),
             "task" => Some(ItemType::Task),
             "milestone" => Some(ItemType::Milestone),
             "decision" => Some(ItemType::Decision),
-            "reference" => Some(ItemType::Reference),
             "system" => Some(ItemType::System),
             "container" => Some(ItemType::Container),
             "component" => Some(ItemType::Component),
             "memory" => Some(ItemType::Memory),
+            "attribute" => Some(ItemType::Attribute),
+            "template" => Some(ItemType::Template),
             _ => None,
         }
+    }
+
+    /// A type as people and older stores name it: a type name, or doc, plan or reference for a
+    /// document of that kind. `document` alone carries no kind.
+    pub fn from_label(label: &str) -> Option<(ItemType, Option<DocKind>)> {
+        match DocKind::from_name(label) {
+            Some(kind) => Some((ItemType::Document, Some(kind))),
+            None => ItemType::from_name(label).map(|ty| (ty, None)),
+        }
+    }
+}
+
+/// The `kind` of a document that stone treats in its own way. Any other kind, or none, is a
+/// plain doc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocKind {
+    Doc,
+    Plan,
+    Reference,
+}
+
+impl DocKind {
+    pub const ALL: [DocKind; 3] = [DocKind::Doc, DocKind::Plan, DocKind::Reference];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DocKind::Doc => "doc",
+            DocKind::Plan => "plan",
+            DocKind::Reference => "reference",
+        }
+    }
+
+    /// The folder documents of this kind live in, as before the merge, so ids stay the same.
+    pub fn folder(self) -> &'static str {
+        match self {
+            DocKind::Doc => "docs",
+            DocKind::Plan => "plans",
+            DocKind::Reference => "refs",
+        }
+    }
+
+    /// Exact, lowercase only.
+    pub fn from_name(name: &str) -> Option<DocKind> {
+        DocKind::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// The kind a document's `kind` value means: an unknown value or none is a doc.
+    pub fn of(kind: Option<&str>) -> DocKind {
+        kind.and_then(DocKind::from_name).unwrap_or(DocKind::Doc)
     }
 }
 
@@ -133,7 +190,7 @@ pub struct IdScheme {
     pub task_prefix: String,
 }
 
-const FOLDERS: [&str; 8] = [
+const FOLDERS: [&str; 10] = [
     "docs",
     "plans",
     "tasks",
@@ -142,6 +199,8 @@ const FOLDERS: [&str; 8] = [
     "refs",
     "arch",
     "mem",
+    "attrs",
+    "templates",
 ];
 
 fn is_digits(s: &str) -> bool {

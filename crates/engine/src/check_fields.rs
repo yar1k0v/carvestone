@@ -1,7 +1,8 @@
 //! Field-value rules of `stone check`: vocabularies, stamps, dates, outcomes.
 
 use carvestone_core::{
-    Actor, CONTAINER_KINDS, ItemType, LEVELS, SYSTEM_KINDS, USES_MAX_WORDS, section_text, sections, uses_bullets,
+    Actor, CONTAINER_KINDS, DocKind, ItemType, LEVELS, SYSTEM_KINDS, USES_MAX_WORDS, section_text, sections,
+    uses_bullets,
 };
 use carvestone_store::{Config, Entry};
 
@@ -14,7 +15,7 @@ fn is_feature_doc(entry: &Entry) -> bool {
     entry
         .item
         .as_ref()
-        .is_some_and(|item| item.item_type() == Some(ItemType::Doc) && item.fields.level.as_deref() == Some("feature"))
+        .is_some_and(|item| item.doc_kind() == Some(DocKind::Doc) && item.fields.level.as_deref() == Some("feature"))
 }
 
 /// True when the item named by `target` has a `feature` of its own.
@@ -38,7 +39,7 @@ pub(crate) fn field_problems(config: &Config, snapshot: &Snapshot, out: &mut Vec
         let fields = &item.fields;
 
         if let Some(s) = &fields.status {
-            let allowed = config.statuses_for(ty);
+            let allowed = config.statuses_for(ty, item.doc_kind());
             if !allowed.contains(s) {
                 out.push(Problem::new(
                     path,
@@ -46,7 +47,7 @@ pub(crate) fn field_problems(config: &Config, snapshot: &Snapshot, out: &mut Vec
                     "status",
                     format!(
                         "status `{s}` is not valid for a {}; use one of: {}",
-                        item.type_name.as_deref().unwrap_or_default(),
+                        item.type_label(),
                         allowed.join(", ")
                     ),
                 ));

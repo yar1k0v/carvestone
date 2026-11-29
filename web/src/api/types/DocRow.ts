@@ -24,4 +24,13 @@ minutes: number, status?: string,
 /**
  * A blank to copy, not a document to read.
  */
-template: boolean, };
+template: boolean, 
+/**
+ * The attributes the doc carries, each `name=value` as written (its `kind` is in `kind`);
+ * left out when none.
+ */
+attributes?: Array<string>, 
+/**
+ * The template the doc was made from, as its `template` field names it; left out when none.
+ */
+from_template?: string, };
