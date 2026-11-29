@@ -79,18 +79,9 @@ impl Repo {
         // An older stone would report false problems on newer items, so it refuses instead.
         self.store.check_format()?;
         let snapshot = self.snapshot()?;
-        let mut out = Vec::new();
-        for entry in &snapshot.entries {
-            entry_problems(&snapshot, self.store.config.format, entry, &mut out);
-        }
-        duplicate_ids(&snapshot, &mut out);
-        attribute_problems(&snapshot, &mut out);
-        template_problems(&snapshot, &mut out);
-        crate::check_fields::field_problems(&self.store.config, &snapshot, &mut out);
-        crate::check_fields::uses_problems(&snapshot, &mut out);
-        let reserved: Vec<String> = self.store.scan_reserved()?.into_iter().map(|(path, _)| path).collect();
+        let mut out = self.store_problems(&snapshot)?;
+        crate::coverage::coverage_problems(&snapshot, &mut out);
         let docs = self.store.scan_docs()?;
-        crate::check_links::link_problems(&snapshot, &docs, &self.store.config, &reserved, &mut out);
         crate::check_files::file_problems(&self.store, &snapshot, &mut out)?;
         out.extend(self.ownership(&snapshot)?);
         self.code_problems(&snapshot, &docs, &mut out)?;
@@ -111,6 +102,24 @@ impl Repo {
 }
 
 impl Repo {
+    /// The findings `check` reads from the store files alone: fields, ids, attributes, templates and
+    /// links. No git, no code index, so the map can count them on every run.
+    pub(crate) fn store_problems(&self, snapshot: &Snapshot) -> Result<Vec<Problem>, EngineError> {
+        let mut out = Vec::new();
+        for entry in &snapshot.entries {
+            entry_problems(snapshot, self.store.config.format, entry, &mut out);
+        }
+        duplicate_ids(snapshot, &mut out);
+        attribute_problems(snapshot, &mut out);
+        template_problems(snapshot, &mut out);
+        crate::check_fields::field_problems(&self.store.config, snapshot, &mut out);
+        crate::check_fields::uses_problems(snapshot, &mut out);
+        let reserved: Vec<String> = self.store.scan_reserved()?.into_iter().map(|(path, _)| path).collect();
+        let docs = self.store.scan_docs()?;
+        crate::check_links::link_problems(snapshot, &docs, &self.store.config, &reserved, &mut out);
+        Ok(out)
+    }
+
     /// Every parse error in the code index, one finding per site. `check` gives only the count and the first few.
     pub fn syntax_sites(&self) -> Result<Vec<Problem>, EngineError> {
         crate::code_index::syntax_sites(crate::code::open(self)?.conn())

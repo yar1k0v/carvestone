@@ -8,6 +8,7 @@ description: Notes, decisions and session summaries that any harness writes and 
 links: [plans/m23-top-down-memory]
 level: feature
 kind: doc
+components: [arch/carvestone/stone/engine, arch/carvestone/stone/cli]
 ---
 
 Stone keeps what agents and people learn while they work, linked to the parts of the project it is about.

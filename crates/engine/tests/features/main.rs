@@ -9,6 +9,7 @@ mod code_graph;
 mod config_edit;
 mod context;
 mod documents;
+mod drill_map;
 mod export;
 mod guide;
 mod history;

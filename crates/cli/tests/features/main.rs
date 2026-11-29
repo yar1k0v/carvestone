@@ -515,7 +515,7 @@ fn skills_install_writes_each_harness_once() {
     let (code, text) = store.run(&["init", "--prefix", "CS"]);
     assert_eq!(code, 0, "{text}");
     let stone = std::path::Path::new(STONE);
-    let names = ["stone-context", "stone-design", "stone-memory", "stone-task"];
+    let names = ["stone-context", "stone-architecture", "stone-memory", "stone-task"];
 
     let (code, text) = isolated(
         &store,
@@ -525,8 +525,8 @@ fn skills_install_writes_each_harness_once() {
     assert_eq!(code, 0, "{text}");
     assert!(!store.0.join(".claude/skills").exists() && !store.0.join(".agents/skills").exists());
 
-    let mine = "---\nname: stone-design\ndescription: my own\n---\n\nWritten by hand.\n";
-    store.write(".claude/skills/stone-design/SKILL.md", mine);
+    let mine = "---\nname: stone-architecture\ndescription: my own\n---\n\nWritten by hand.\n";
+    store.write(".claude/skills/stone-architecture/SKILL.md", mine);
     let (code, text) = isolated(&store, stone, &["skills", "install", "--harness", "claude,codex"]);
     assert_eq!(code, 0, "{text}");
     for dir in [".claude/skills", ".agents/skills"] {
@@ -536,7 +536,7 @@ fn skills_install_writes_each_harness_once() {
         }
     }
     // A skill file stone did not write keeps its text; nothing lands in the home folder.
-    assert_eq!(store.read(".claude/skills/stone-design/SKILL.md"), mine);
+    assert_eq!(store.read(".claude/skills/stone-architecture/SKILL.md"), mine);
     assert!(!store.0.join("home").exists());
 }
 

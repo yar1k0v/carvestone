@@ -12,6 +12,7 @@ use carvestone_core::{DocKind, Item, ItemType};
 use carvestone_store::Entry;
 use serde::Serialize;
 
+use crate::health::tags;
 use crate::ladder::{RungKind, rung_of};
 use crate::repo::{EngineError, Repo};
 use crate::resolve::Snapshot;
@@ -23,8 +24,15 @@ pub struct TreeLine {
     pub depth: usize,
     pub kind: String,
     pub id: Option<String>,
-    /// The line without its indent.
+    /// The line without its indent, ending with its id, as before the map had signals.
     pub text: String,
+    /// What the line prints before its tags and drill.
+    #[serde(skip)]
+    base: String,
+    /// The health signals of the item ([`crate::health`]).
+    pub signals: Vec<String>,
+    /// The command that goes one level deeper; a header has none.
+    pub drill: Option<String>,
     /// A kept line is never cut to fit a budget.
     pub keep: bool,
 }
@@ -75,7 +83,10 @@ fn tree_line(depth: usize, kind: &str, id: Option<&str>, text: String, keep: boo
         depth,
         kind: kind.to_string(),
         id: id.map(str::to_string),
+        base: text.clone(),
         text,
+        signals: Vec::new(),
+        drill: None,
         keep,
     }
 }
@@ -156,7 +167,6 @@ fn work_lines(snapshot: &Snapshot, doc: &Entry, depth: usize, lines: &mut Vec<Tr
             "task",
             item.fields.title.as_deref().unwrap_or(""),
             item.fields.status.as_deref().unwrap_or(""),
-            &label,
         ]);
         tree_line(depth, "task", Some(&label), text, false)
     };
@@ -173,7 +183,7 @@ fn work_lines(snapshot: &Snapshot, doc: &Entry, depth: usize, lines: &mut Vec<Tr
             depth,
             kind,
             Some(&label),
-            joined(&[kind, title.unwrap_or(""), &open, &label]),
+            joined(&[kind, title.unwrap_or(""), &open]),
             false,
         ));
         for (entry, item, _) in inside {
@@ -194,10 +204,12 @@ impl Repo {
             0,
             "header",
             None,
-            "Map, top first; `stone brief <id>` goes deeper".to_string(),
+            "Map, top first; [..] are health signals, and each line ends with the command that goes deeper".to_string(),
             true,
         )];
         let mut claimed: HashSet<String> = HashSet::new();
+        // Components a feature names that no item has: they get `missing`, not a drill that fails.
+        let mut unresolved: HashSet<String> = HashSet::new();
         let mut any_doc = false;
         for (depth, kind) in [(0, RungKind::Business), (1, RungKind::Product), (2, RungKind::Feature)] {
             for entry in docs_at(&snapshot, kind) {
@@ -213,20 +225,20 @@ impl Repo {
                     &flat(fields.title.as_deref()),
                     fields.status.as_deref().unwrap_or(""),
                     &description,
-                    &label,
                 ]);
                 lines.push(tree_line(depth, kind.as_str(), Some(&label), text, true));
-                if !fields.components.is_empty() {
-                    for component in &fields.components {
-                        claimed.insert(
-                            snapshot
-                                .resolve(component)
-                                .map(|(found, _)| snapshot.label(found))
-                                .unwrap_or_else(|_| component.clone()),
-                        );
+                // One line per component, so each carries its own signals and drill command.
+                for component in &fields.components {
+                    let found = snapshot.resolve(component).ok().map(|(found, _)| found);
+                    if found.is_none() {
+                        unresolved.insert(component.clone());
                     }
-                    let text = format!("components  {}", fields.components.join(", "));
-                    lines.push(tree_line(depth + 1, "components", None, text, false));
+                    let label = found.map_or_else(|| component.clone(), |found| snapshot.label(found));
+                    claimed.insert(label.clone());
+                    let part = found.and_then(|found| found.item.as_ref());
+                    let ty = part.and_then(Item::item_type).map_or("component", |ty| ty.as_str());
+                    let title = flat(part.and_then(|item| item.fields.title.as_deref()));
+                    lines.push(tree_line(depth + 1, ty, Some(&label), joined(&[ty, &title]), false));
                 }
                 if kind == RungKind::Feature {
                     work_lines(&snapshot, entry, depth + 1, &mut lines);
@@ -260,16 +272,48 @@ impl Repo {
         if !free.is_empty() {
             lines.push(tree_line(0, "header", None, "Not in a feature:".to_string(), true));
             for (label, ty, title) in free {
-                let text = joined(&[ty, &title, &label]);
+                let text = joined(&[ty, &title]);
                 lines.push(tree_line(1, ty, Some(&label), text, false));
+            }
+        }
+        let health = self.health(&snapshot);
+        for line in &mut lines {
+            let Some(id) = line.id.clone() else { continue };
+            line.text = joined(&[&line.base, &id]);
+            if unresolved.contains(&id) {
+                line.signals = vec!["missing".to_string()];
+            } else {
+                line.signals = health.of(&id).to_vec();
+                line.drill = Some(drill_command(&id));
             }
         }
         Ok(ProjectTree { lines })
     }
 }
 
+/// The command that drills into one item of the map: its brief, which every item type answers.
+pub fn drill_command(id: &str) -> String {
+    format!("stone brief {id}")
+}
+
+/// The line as the map prints it: what it is, its tags, then its drill command.
 fn printed(line: &TreeLine) -> String {
-    format!("{}{}", "  ".repeat(line.depth), line.text)
+    let drill = line
+        .drill
+        .as_ref()
+        .map(|drill| format!("`{drill}`"))
+        .unwrap_or_default();
+    let text = joined(&[&line.base, &tags(&line.signals), &drill]);
+    format!("{}{}", "  ".repeat(line.depth), text)
+}
+
+/// The order lines of one depth are cut in: tasks, then architecture parts, then work groups.
+fn cut_rank(kind: &str) -> u8 {
+    match kind {
+        "task" => 0,
+        "milestone" | "plan" => 2,
+        _ => 1,
+    }
 }
 
 /// What a dropped kind of line is called in the left-out line.
@@ -298,17 +342,23 @@ pub fn render_tree(tree: &ProjectTree, budget: usize) -> String {
             out.push_str(&tiers::left_out_line(&left, false, "--budget"));
         }
         out.push('\n');
-        let deepest = shown.iter().filter(|line| !line.keep).map(|line| line.depth).max();
+        // Deepest first; at one depth, parts go before the milestones and plans that hold the work.
+        let deepest = shown
+            .iter()
+            .filter(|line| !line.keep)
+            .map(|line| (line.depth, std::cmp::Reverse(cut_rank(&line.kind))))
+            .max();
         match deepest {
-            Some(depth) if tiers::tokens(&out) > budget => {
-                for line in shown.iter().filter(|line| !line.keep && line.depth == depth) {
+            Some((depth, std::cmp::Reverse(rank))) if tiers::tokens(&out) > budget => {
+                let cut = |line: &TreeLine| !line.keep && line.depth == depth && cut_rank(&line.kind) == rank;
+                for line in shown.iter().filter(|line| cut(line)) {
                     dropped.push(printed(line));
                     let name = plural(&line.kind);
                     if !names.iter().any(|known| known == name) {
                         names.push(name.to_string());
                     }
                 }
-                shown.retain(|line| line.keep || line.depth != depth);
+                shown.retain(|line| !cut(line));
             }
             _ => return out,
         }

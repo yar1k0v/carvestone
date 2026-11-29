@@ -4,7 +4,7 @@ Stone keeps this repository's tasks, docs, decisions and architecture as markdow
 
 Ids: tasks use the project's prefix, milestones `M-n`, decisions `ADR-n`; docs, plans, references and architecture use paths (`docs/<slug>`, `plans/<slug>`, `refs/<slug>`, `arch/<path>`). `<id>#<section>` points at one heading.
 
-1. Start from the question: `stone context "<question or id>"` prints the route map top first (business case, product, feature, spec, architecture, decisions, open work, code) and the levels that are missing. Open a line with `stone get <id>` or `stone get <id>#<section>`.
+1. Start from the map: `stone map` (or `--tree`) marks each line with its health signals in `[..]`, ends it with the `stone brief <id>` that goes deeper, and prints the start of the likely next task's brief. Start from the question: `stone context "<question or id>"` prints the route map top first (business case, product, feature, spec, architecture, decisions, open work, code) and the levels that are missing. Open a line with `stone get <id>` or `stone get <id>#<section>`.
 2. Start a task: `stone task move <id> in-progress` takes it, and `stone brief <id>` prints the task pack: the task, its linked sections, its components with entry points, and finished tasks like it.
 3. Look further: `stone search "words"` finds sections; `stone code find <name>`, `stone code uses <name>` and `stone code outline <file>` answer code questions before grep does.
 4. Record as you go: `stone edit <id> --section <name> --text "..."`, `--set key=value`, `--check-ac <n>`, `--note "<text>"`. `stone new <type> --title "..."` creates an item and `stone link <from> <to>` connects two. A fact belongs to the component or decision it is about, not to the task.

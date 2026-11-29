@@ -1,0 +1,27 @@
+# Drill benchmark (CS-320): each question names the one item an agent must reach. The agent
+# starts from `stone map --tree` with its prefetch and follows drill commands (`stone brief <id>`).
+# Written before the first run; see bench/questions/README.md, section Drill.
+- q: Which feature covers how an agent reads and writes the store through the CLI?
+  expect: docs/feature-agent-surface
+- q: Where are notes, decisions and session summaries that agents write kept?
+  expect: docs/feature-memory
+- q: Which feature derives symbols, dependencies and impact from the source?
+  expect: docs/feature-code-graph
+- q: Which component holds the git code?
+  expect: arch/carvestone/stone/git
+- q: Which task puts tables, views and foreign keys from sql files in the code graph?
+  expect: CS-283
+- q: Which task makes the hook point Claude Code at stone before a raw Read or Grep?
+  expect: CS-286
+- q: Which task replaces the four spaces with one sidebar?
+  expect: CS-324
+- q: Which milestone adds health signals and drill links to the map?
+  expect: M-24
+- q: Which task adds health signals per line to the map top screen?
+  expect: CS-316
+- q: Which task lets a person drag a board card to change its status?
+  expect: CS-326
+- q: Which milestone was the service drill-down from the architecture diagram?
+  expect: M-12
+- q: Which task added the ready check before a task counts as ready?
+  expect: CS-233

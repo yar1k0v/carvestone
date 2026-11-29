@@ -29,12 +29,14 @@ use carvestone_engine::design;
 use carvestone_engine::edit::Edit;
 use carvestone_engine::fields::SetValue;
 use carvestone_engine::guide::{Topic, guide_text, unknown_topic};
+use carvestone_engine::health::tags;
 use carvestone_engine::history::{self, HistoryOpts};
 use carvestone_engine::memory::{self, NewMemory};
 use carvestone_engine::memory_recall::{self, Recall, RecallQuery, Recalled};
 use carvestone_engine::merge;
 use carvestone_engine::migrate::Migrated;
 use carvestone_engine::precedents::{self, Lookup, Precedents};
+use carvestone_engine::prefetch::PREFETCH_BUDGET;
 use carvestone_engine::project_map::ProjectMap;
 use carvestone_engine::project_tree::render_tree;
 use carvestone_engine::query::{AttributeRow, Backlink, GetResult, ListFilter, ListRow, libraries_note};
@@ -135,6 +137,9 @@ enum Command {
         /// Add the opt-in Claude Code SessionStart hook (`stone hook claude-code session-start`: the map and memory rules) to .claude/settings.json.
         #[arg(long)]
         install_hook: bool,
+        /// Leave out the prefetched brief of the likely next task (in progress, else in review, else ready).
+        #[arg(long)]
+        no_prefetch: bool,
     },
     /// The design of the product: `hld` for the whole, `lld <container>` for one container.
     Arch {
@@ -1307,7 +1312,17 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             budget,
             tree,
             install_hook,
+            no_prefetch,
         } => {
+            let wants_prefetch = !install_hook && !cli.json && !no_prefetch;
+            // A given budget is shared: three fifths for the map, the rest for the prefetched brief;
+            // the map gets all of it when nothing is prefetched.
+            let (map_budget, prefetch_budget) = match budget {
+                Some(total) if wants_prefetch => (total * 3 / 5, total - total * 3 / 5),
+                Some(total) => (total, 0),
+                None => (MAP_CAP, PREFETCH_BUDGET),
+            };
+            let whole = budget.unwrap_or(MAP_CAP);
             if install_hook {
                 print!("{}", run_map_hook(&repo, cli.json)?);
             } else if tree {
@@ -1315,10 +1330,33 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 if cli.json {
                     print!("{}", pretty(&tree)?);
                 } else {
-                    print!("{}", render_tree(&tree, budget.unwrap_or(MAP_CAP)));
+                    let prefetch = if wants_prefetch {
+                        repo.prefetch(prefetch_budget)?
+                    } else {
+                        None
+                    };
+                    let map_budget = if prefetch.is_some() { map_budget } else { whole };
+                    print!("{}", render_tree(&tree, map_budget));
+                    if let Some(prefetch) = prefetch {
+                        println!("{}", prefetch.text);
+                    }
                 }
             } else {
-                print!("{}", render_project_map(&repo.project_map()?, cli.json, budget)?);
+                let map = repo.project_map()?;
+                let prefetch = if wants_prefetch {
+                    repo.prefetch_after(&map, prefetch_budget)?
+                } else {
+                    None
+                };
+                let map_budget = if prefetch.is_some() || cli.json {
+                    map_budget
+                } else {
+                    whole
+                };
+                print!("{}", render_project_map(&map, cli.json, Some(map_budget))?);
+                if let Some(prefetch) = prefetch {
+                    println!("{}", prefetch.text);
+                }
             }
         }
         Command::Arch {
@@ -2380,99 +2418,129 @@ fn render_map(
     Ok(out)
 }
 
+/// One map line: its parts, its health tags and its drill command, joined by two spaces.
+fn map_line(parts: &[String], signals: &[String], drill: &str) -> String {
+    let mut shown: Vec<String> = parts.iter().filter(|part| !part.is_empty()).cloned().collect();
+    let tagged = tags(signals);
+    if !tagged.is_empty() {
+        shown.push(tagged);
+    }
+    shown.push(format!("`{drill}`"));
+    format!("{}\n", shown.join("  "))
+}
+
 /// The project at the start of a session, in the order a session reads it; only the component
 /// lines shrink to fit `budget`.
 fn render_project_map(map: &ProjectMap, json: bool, budget: Option<usize>) -> anyhow::Result<String> {
     if json {
         return pretty(map);
     }
+    // Lines that shrink to fit, cut in this order: components, then tasks in review, then features.
+    let features = map.features.len();
+    let review = map.review.len().min(REVIEW_SHOWN);
     let lines = map.components.len();
-    Ok(lean::fit(Some(budget.unwrap_or(MAP_CAP)), lines, |kept| {
-        let mut out = String::new();
-        if let Some(product) = &map.product {
-            match product.description.as_deref().filter(|text| !text.is_empty()) {
-                Some(text) => out.push_str(&format!("{}: {text}  {}\n", product.title, product.id)),
-                None => out.push_str(&format!("{}  {}\n", product.title, product.id)),
+    Ok(lean::fit(
+        Some(budget.unwrap_or(MAP_CAP)),
+        features + review + lines,
+        |kept_all| {
+            let features_kept = kept_all.min(features);
+            let review_kept = kept_all.saturating_sub(features).min(review);
+            let kept = kept_all.saturating_sub(features + review);
+            let mut out = String::new();
+            if let Some(product) = &map.product {
+                let head = match product.description.as_deref().filter(|text| !text.is_empty()) {
+                    Some(text) => format!("{}: {text}", product.title),
+                    None => product.title.clone(),
+                };
+                out.push_str(&map_line(&[head], &product.signals, &product.drill));
             }
-        }
-        out.push_str(&map.project);
-        if let Some(git) = &map.git {
-            match git.branch.as_deref() {
-                Some(branch) => out.push_str(&format!("  branch {branch}, {} changed files", git.changed)),
-                None => out.push_str(&format!("  detached HEAD, {} changed files", git.changed)),
+            out.push_str(&map.project);
+            if let Some(git) = &map.git {
+                match git.branch.as_deref() {
+                    Some(branch) => out.push_str(&format!("  branch {branch}, {} changed files", git.changed)),
+                    None => out.push_str(&format!("  detached HEAD, {} changed files", git.changed)),
+                }
             }
-        }
-        out.push('\n');
-        if !map.features.is_empty() {
-            let named: Vec<String> = map
-                .features
-                .iter()
-                .map(|doc| match doc.status.as_deref() {
-                    Some(status) => format!("{} {status}", doc.id),
-                    None => doc.id.clone(),
-                })
-                .collect();
-            out.push_str(&format!("Features: {}\n", named.join(", ")));
-        }
-        if map.components.is_empty() {
-            out.push_str("Components: none; `stone instructions design` shows how to describe them\n");
-        } else {
-            out.push_str("Components:\n");
-            for component in map.components.iter().take(kept) {
-                let mut parts = vec![component.id.clone(), component.title.clone(), component.code.join(", ")];
-                if !component.entries.is_empty() {
-                    parts.push(format!(
-                        "entry {}",
-                        component.entries.iter().take(2).cloned().collect::<Vec<_>>().join(", ")
+            out.push_str("  `stone timeline`\n");
+            if !map.features.is_empty() {
+                out.push_str("Features:\n");
+                for doc in map.features.iter().take(features_kept) {
+                    let parts = [doc.title.clone(), doc.status.clone().unwrap_or_default()];
+                    out.push_str(&format!("  {}", map_line(&parts, &doc.signals, &doc.drill)));
+                }
+                let left = features - features_kept;
+                if left > 0 {
+                    out.push_str(&format!(
+                        "  {left} more features left out; `stone map --tree` lists them\n"
                     ));
                 }
-                parts.retain(|part| !part.is_empty());
-                out.push_str(&format!("  {}\n", parts.join("  ")));
             }
-            let left = lines.saturating_sub(kept);
-            if left > 0 {
+            if map.components.is_empty() {
+                out.push_str("Components: none; `stone instructions design` shows how to describe them\n");
+            } else {
+                out.push_str("Components:\n");
+                for component in map.components.iter().take(kept) {
+                    let mut parts = vec![component.title.clone(), component.code.join(", ")];
+                    if !component.entries.is_empty() {
+                        parts.push(format!(
+                            "entry {}",
+                            component.entries.iter().take(2).cloned().collect::<Vec<_>>().join(", ")
+                        ));
+                    }
+                    out.push_str(&format!("  {}", map_line(&parts, &component.signals, &component.drill)));
+                }
+                let left = lines.saturating_sub(kept);
+                if left > 0 {
+                    out.push_str(&format!(
+                        "  {left} more components left out; `stone arch hld` lists them\n"
+                    ));
+                }
+            }
+            if map.review.is_empty() {
+                out.push_str("In review: none\n");
+            } else {
+                out.push_str("In review:\n");
+                for task in map.review.iter().take(review_kept) {
+                    out.push_str(&format!(
+                        "  {}",
+                        map_line(std::slice::from_ref(&task.title), &task.signals, &task.drill)
+                    ));
+                }
+                let more = map.review.len().saturating_sub(review_kept);
+                if more > 0 {
+                    out.push_str(&format!(
+                        "  {more} more; `stone list --type task --status review` lists them\n"
+                    ));
+                }
+            }
+            if map.ready_total == 0 {
+                out.push_str("Ready: none\n");
+            } else {
                 out.push_str(&format!(
-                    "  {left} more components left out; `stone arch hld` lists them\n"
+                    "Ready, {} of {} (`stone task check <id>` shows what one lacks):\n",
+                    map.ready.len(),
+                    map.ready_total
                 ));
+                for task in &map.ready {
+                    out.push_str(&format!(
+                        "  {}",
+                        map_line(std::slice::from_ref(&task.title), &task.signals, &task.drill)
+                    ));
+                }
             }
-        }
-        if map.review.is_empty() {
-            out.push_str("In review: none\n");
-        } else {
-            out.push_str("In review:\n");
-            for task in map.review.iter().take(REVIEW_SHOWN) {
-                out.push_str(&format!("  {}  {}\n", task.id, task.title));
+            if !map.milestones.is_empty() {
+                out.push_str("Milestones:\n");
+                for milestone in &map.milestones {
+                    let parts = [
+                        milestone.title.clone(),
+                        format!("{} of {} done", milestone.done, milestone.total),
+                    ];
+                    out.push_str(&format!("  {}", map_line(&parts, &milestone.signals, &milestone.drill)));
+                }
             }
-            let more = map.review.len().saturating_sub(REVIEW_SHOWN);
-            if more > 0 {
-                out.push_str(&format!(
-                    "  {more} more; `stone list --type task --status review` lists them\n"
-                ));
-            }
-        }
-        if map.ready_total == 0 {
-            out.push_str("Ready: none\n");
-        } else {
-            out.push_str(&format!(
-                "Ready, {} of {} (`stone task check <id>` shows what one lacks):\n",
-                map.ready.len(),
-                map.ready_total
-            ));
-            for task in &map.ready {
-                out.push_str(&format!("  {}  {}\n", task.id, task.title));
-            }
-        }
-        if !map.milestones.is_empty() {
-            out.push_str("Milestones:\n");
-            for milestone in &map.milestones {
-                out.push_str(&format!(
-                    "  {}  {}  {} of {} done\n",
-                    milestone.id, milestone.title, milestone.done, milestone.total
-                ));
-            }
-        }
-        out
-    }))
+            out
+        },
+    ))
 }
 
 /// Titles of the items whose front matter a hit points at, so a hit that only repeats the title can be left out.

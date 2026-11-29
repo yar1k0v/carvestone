@@ -28,6 +28,8 @@ pub const PROMPT_BUDGET: usize = 400;
 pub const SESSION_MAP_BUDGET: usize = 400;
 /// Tokens the memory rules at session start may take.
 pub const SESSION_RULES_BUDGET: usize = 300;
+/// Tokens of the prefetched brief at session start.
+pub const SESSION_PREFETCH_BUDGET: usize = 300;
 
 /// The command the Claude Code SessionStart hook runs.
 pub fn session_command(program: &str) -> String {
@@ -217,6 +219,10 @@ fn session_text(cx: &HookContext) -> Option<String> {
     let project = cx.project?;
     let tree = project.project_tree().ok()?;
     let mut parts = vec![render_tree(&tree, SESSION_MAP_BUDGET).trim().to_string()];
+    // The most likely first drill, so a small model need not spend a turn on it.
+    if let Ok(Some(prefetch)) = project.prefetch(SESSION_PREFETCH_BUDGET) {
+        parts.push(prefetch.text);
+    }
     if let Some(bank) = cx.bank
         && let Ok(memories) = memory::list(bank, None, Some(project_name(project)))
     {

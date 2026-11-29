@@ -7,8 +7,9 @@ use serde::Serialize;
 use crate::arch_graph::arch_graph;
 use crate::code::CodeQuery;
 use crate::code_entries;
+use crate::health::Health;
 use crate::ladder::RungKind;
-use crate::project_tree::docs_at;
+use crate::project_tree::{docs_at, drill_command};
 use crate::query::{ListFilter, ListRow};
 use crate::repo::{EngineError, Repo};
 
@@ -45,6 +46,8 @@ pub struct MapComponent {
     pub title: String,
     pub code: Vec<String>,
     pub entries: Vec<String>,
+    pub signals: Vec<String>,
+    pub drill: String,
 }
 
 /// A product or feature doc as the map names it.
@@ -54,6 +57,8 @@ pub struct MapDoc {
     pub title: String,
     pub status: Option<String>,
     pub description: Option<String>,
+    pub signals: Vec<String>,
+    pub drill: String,
 }
 
 /// A task as a session reads it: its id and its title.
@@ -61,6 +66,8 @@ pub struct MapDoc {
 pub struct MapTask {
     pub id: String,
     pub title: String,
+    pub signals: Vec<String>,
+    pub drill: String,
 }
 
 /// A milestone, or any other item that tasks point at, with its task counts.
@@ -70,11 +77,16 @@ pub struct MapMilestone {
     pub title: String,
     pub done: usize,
     pub total: usize,
+    pub signals: Vec<String>,
+    pub drill: String,
 }
 
 impl Repo {
     /// The map of the repository, in one pass over the store and the code index.
     pub fn project_map(&self) -> Result<ProjectMap, EngineError> {
+        let snapshot = self.snapshot()?;
+        let health = self.health(&snapshot);
+        let map_task = |row: ListRow| map_task(row, &health);
         let found = code_entries::entries(
             self,
             &CodeQuery {
@@ -107,6 +119,8 @@ impl Repo {
                     })
                     .unwrap_or_default();
                 MapComponent {
+                    signals: health.of(&node.id).to_vec(),
+                    drill: drill_command(&node.id),
                     id: node.id.clone(),
                     title: node.title.clone().unwrap_or_default(),
                     code: node.code.clone(),
@@ -158,6 +172,8 @@ impl Repo {
                 .filter(|task| task.status.as_deref() == Some("done"))
                 .count();
             milestones.push(MapMilestone {
+                signals: health.of(&id).to_vec(),
+                drill: drill_command(&id),
                 id,
                 title: row.title.clone().unwrap_or_default(),
                 done,
@@ -165,8 +181,9 @@ impl Repo {
             });
         }
 
-        let snapshot = self.snapshot()?;
         let doc = |entry: &carvestone_store::Entry| MapDoc {
+            signals: health.of(&snapshot.label(entry)).to_vec(),
+            drill: drill_command(&snapshot.label(entry)),
             id: snapshot.label(entry),
             title: entry
                 .item
@@ -202,10 +219,13 @@ impl Repo {
     }
 }
 
-/// A row as a session reads it: its short id when it has one, and its title.
-fn map_task(row: ListRow) -> MapTask {
+/// A row as a session reads it: its short id when it has one, its title, signals and drill.
+fn map_task(row: ListRow, health: &Health) -> MapTask {
+    let id = row.short.unwrap_or(row.id);
     MapTask {
-        id: row.short.unwrap_or(row.id),
+        signals: health.of(&id).to_vec(),
+        drill: drill_command(&id),
+        id,
         title: row.title.unwrap_or_default(),
     }
 }

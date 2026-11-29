@@ -62,7 +62,7 @@ fn gap(kind: GapKind, id: &str, detail: String, next: String) -> Gap {
 
 /// A data store holds no code of its own and needs no doc.
 fn is_store(node: &ArchNode) -> bool {
-    node.kind.as_deref() == Some("store")
+    crate::coverage::is_store_kind(node.kind.as_deref())
 }
 
 /// The ids of the containers some doc links, in its text or in its `components` field.

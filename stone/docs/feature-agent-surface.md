@@ -40,7 +40,7 @@ Status: live (read surface changes planned, ADR-21)
 
 | Command | Purpose |
 | --- | --- |
-| `stone map` | Print the project at the start of a session: components, tasks in review, ready tasks, milestones and git state; `--tree` prints the whole project as one tree, top first, each line ending with its id |
+| `stone map` | Print the project at the start of a session: features, components, tasks in review, ready tasks, milestones and git state; `--tree` prints the whole project as one tree, top first. Each item line carries its health signals in brackets (`stale`, `no components`, `no tasks`, `no code`, `blocked`/`blocked N`, `check N`, `changed Nd`) and ends with its drill command, `stone brief <id>`. Below the map comes the prefetched brief of the likely next task (in progress, else in review, else ready), cut to 400 tokens; a given `--budget` is split three fifths map, two fifths prefetch, and `--no-prefetch` leaves it out |
 | `stone search <words>` | Find sections by words, with `--from`, `--component`, `--type`, `--status`, `--milestone`, `--limit` and `--budget` |
 | `stone brief <id>` | Everything a task, doc, decision, plan or architecture item needs, in one answer |
 | `stone context "<question or id>"` | The route map top first: business, product, feature, spec, architecture, decisions, work and code, with gaps and the next commands |
@@ -73,6 +73,7 @@ Status: live (read surface changes planned, ADR-21)
 | Ready check before a task counts as ready | live | [[CS-233]] |
 | Agent guide with two pushes, two pulls and the writes | live | [[CS-234]] |
 | Freshness proof on each item | live: `stone edit --verify --by`; not per section | no task yet |
+| Drill-down map: health signals, drill commands, missing-link warnings, prefetch, drill benchmark | review | [[CS-316]], [[CS-317]], [[CS-318]], [[CS-319]], [[CS-320]] |
 | Tokens, turns and first-review result per task | planned | no task yet |
 
 ## Why

@@ -14,7 +14,7 @@ use crate::repo::{EngineError, Repo};
 /// The skills by folder name, sorted, with their text; `{stone}` stands for the invocation.
 pub const SKILLS: [(&str, &str); 4] = [
     ("stone-context", include_str!("skills/stone-context.md")),
-    ("stone-design", include_str!("skills/stone-design.md")),
+    ("stone-architecture", include_str!("skills/stone-architecture.md")),
     ("stone-memory", include_str!("skills/stone-memory.md")),
     ("stone-task", include_str!("skills/stone-task.md")),
 ];

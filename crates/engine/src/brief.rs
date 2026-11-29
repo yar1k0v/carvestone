@@ -59,6 +59,16 @@ pub struct Brief {
 
 /// Everything a task needs to start, in print order.
 pub fn brief(repo: &Repo, task: &str) -> Result<Brief, EngineError> {
+    brief_with(repo, task, true)
+}
+
+/// A task brief without code outlines and precedents, the two parts that read the code index and
+/// search history; the map prefetches it. Any other item gets its full brief.
+pub fn brief_lean(repo: &Repo, task: &str) -> Result<Brief, EngineError> {
+    brief_with(repo, task, false)
+}
+
+fn brief_with(repo: &Repo, task: &str, full: bool) -> Result<Brief, EngineError> {
     let snapshot = repo.snapshot()?;
     let (entry, _) = snapshot.resolve(task)?;
     let Some(item) = entry.item.as_ref().filter(|_| is_task(entry)) else {
@@ -99,6 +109,9 @@ pub fn brief(repo: &Repo, task: &str) -> Result<Brief, EngineError> {
             .flat_map(|id| entry_lines(repo, id))
             .collect();
         parts.push(Part::optional("entry points", Some("Entry points:"), lines));
+    }
+    if !full {
+        return Ok(Brief { task: label, parts });
     }
     let index = (!item.fields.paths.is_empty()).then(|| open(repo).ok()).flatten();
     for path in &item.fields.paths {

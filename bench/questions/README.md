@@ -15,6 +15,10 @@ The pedalpoint store is copied to a temp repository (with `git init` and `git ad
 
 A question has `q`, `kind` (`feature`, `how`, `why` or `absence`) and either `expect` (a list of `{ id, level }`) or, for an absence question, `absent` (a list of levels). Code expectations are `path` or `path#Symbol`; a code hit counts when its file matches. The test fails when a file does not parse, holds too few scored questions, names an item or file that does not exist in its store, or tags an item with a level other than the one below.
 
+## Drill
+
+`drill.yml` (CS-320) asks whether an agent reaches the item a question names in at most 3 commands, starting from `stone map --tree` at its default budget with the prefetched brief, and following only the `stone brief <id>` commands it reads. The agent is a fixed rule: open the not-yet-opened id whose line shares the most question words. `crates/engine/tests/bench_drill.rs` prints the steps and tokens per question and fails below 9 of 12 reached, the first run. Run it with `cargo test -p carvestone-engine --test bench_drill -- --nocapture`. The questions were written before the first run and are not changed after a score.
+
 ## Levels
 
 The level of a hit comes from the item, so a question and a hit use the same word.
