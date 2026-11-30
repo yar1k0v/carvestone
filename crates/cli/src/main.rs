@@ -39,6 +39,7 @@ use carvestone_engine::precedents::{self, Lookup, Precedents};
 use carvestone_engine::prefetch::PREFETCH_BUDGET;
 use carvestone_engine::project_map::ProjectMap;
 use carvestone_engine::project_tree::render_tree;
+use carvestone_engine::projects;
 use carvestone_engine::query::{AttributeRow, Backlink, GetResult, ListFilter, ListRow, libraries_note};
 use carvestone_engine::remove::Removed;
 use carvestone_engine::rename::Renamed;
@@ -249,6 +250,11 @@ enum Command {
         #[arg(long)]
         budget: Option<usize>,
     },
+    /// The user's project list (~/.stone/projects.yml) that `stone serve` switches between: add, list, remove.
+    Project {
+        #[command(subcommand)]
+        command: ProjectCommand,
+    },
     /// Create the stone/ folder in the current directory.
     Init {
         /// Task id prefix, such as CS (default TASK).
@@ -367,7 +373,7 @@ enum Command {
         #[arg(long)]
         budget: Option<usize>,
     },
-    /// Write a lesson into the shared memory store; first shows the closest memories and writes only with --new or --update.
+    /// Write a lesson into a memory bank (the project's inside a project, else the user's); first shows the closest memories and writes only with --new or --update.
     Remember {
         /// The lesson, or with --kind episode the summary of the session; its first line is the title.
         text: String,
@@ -382,9 +388,12 @@ enum Command {
         /// Words to find it by, comma-separated.
         #[arg(long, value_delimiter = ',')]
         keys: Vec<String>,
-        /// personal, team or project:<name>; default: the current project.
+        /// personal, team or project:<name>; default: the current project, or personal in the user bank.
         #[arg(long)]
         scope: Option<String>,
+        /// Write it into the user bank (STONE_MEMORY, else ~/.stone/memory) although a project is open.
+        #[arg(long)]
+        user: bool,
         /// Write it although close memories exist.
         #[arg(long, conflicts_with = "update")]
         new: bool,
@@ -392,7 +401,7 @@ enum Command {
         #[arg(long, value_name = "ID")]
         update: Option<String>,
     },
-    /// Memories that match the words, oldest first; this project before team and personal.
+    /// Memories that match the words from the project bank and the user bank, oldest first; this project before team and personal.
     Recall {
         #[arg(required = true)]
         query: Vec<String>,
@@ -415,7 +424,7 @@ enum Command {
         #[arg(long)]
         budget: Option<usize>,
     },
-    /// Forget a memory: writes a tombstone; the memory's file stays.
+    /// Forget a memory of the project bank or the user bank: writes a tombstone; the memory's file stays.
     Forget { id: String },
     /// Install this stone on PATH, copy it into the repo, or show which stone runs.
     #[command(name = "self")]
@@ -448,6 +457,22 @@ enum HookCommand {
     // `<harness> <event>`: answer the hook JSON on stdin.
     #[command(external_subcommand)]
     Run(Vec<String>),
+}
+
+#[derive(Subcommand)]
+enum ProjectCommand {
+    /// List a project (default: the current folder); creates its store when missing, then checks it, builds its index and prints its map.
+    Add {
+        /// The project folder.
+        path: Option<PathBuf>,
+        /// Task id prefix when the store is created, such as CS (default TASK).
+        #[arg(long)]
+        prefix: Option<String>,
+    },
+    /// The listed projects: name, path and whether the store is there.
+    List,
+    /// Drop a project from the list by name or path; its files stay.
+    Remove { project: String },
 }
 
 #[derive(Subcommand)]
@@ -1162,6 +1187,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         // Installing or locating stone works outside a project too.
         return run_self(command, root.as_deref(), &start, cli.json);
     }
+    if let Command::Project { command } = &cli.command {
+        // The list is per user, so these work outside a project too.
+        return run_project(command, &start, cli.json);
+    }
     if matches!(
         cli.command,
         Command::Remember { .. } | Command::Recall { .. } | Command::Forget { .. }
@@ -1687,7 +1716,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             print!("{text}");
         }
         Command::SelfCmd { .. } => {}
-        Command::Remember { .. } | Command::Recall { .. } | Command::Forget { .. } => {}
+        Command::Remember { .. } | Command::Recall { .. } | Command::Forget { .. } | Command::Project { .. } => {}
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -1705,7 +1734,9 @@ fn run_memory(
         .as_ref()
         .map(|repo| repo.store.config.project.clone())
         .filter(|p| !p.is_empty());
-    let bank = memory::open()?;
+    let user_bank = memory::open()?;
+    // The project bank first: recall ranks it first and forget looks there first.
+    let banks: Vec<&Repo> = repo.iter().chain(std::iter::once(&user_bank)).collect();
     match command {
         Command::Remember {
             text,
@@ -1714,14 +1745,30 @@ fn run_memory(
             about,
             keys,
             scope,
+            user,
             new,
             update,
         } => {
+            let bank = match (&repo, user) {
+                (Some(repo), false) => repo,
+                _ => &user_bank,
+            };
             let scope = match (scope, &project) {
                 (Some(scope), _) => scope,
-                (None, Some(p)) => memory::project_scope(p),
-                (None, None) => anyhow::bail!("outside a project; pass --scope team, personal or project:<name>"),
+                (None, Some(p)) if !user => memory::project_scope(p),
+                _ => "personal".to_string(),
             };
+            if let Some(id) = &update
+                && memory::holder(&[bank], id).is_none()
+                && let Some(other) = memory::holder(&banks, id)
+            {
+                let flag = if memory::bank_of(other) == memory::Bank::User {
+                    "add --user"
+                } else {
+                    "drop --user"
+                };
+                anyhow::bail!("{id} is in the {} bank; {flag}", memory::bank_of(other).as_str());
+            }
             let about = about
                 .into_iter()
                 .map(|a| match &project {
@@ -1748,7 +1795,7 @@ fn run_memory(
                 session::stamp(repo.as_ref(), harness, &mut entry)?;
             }
             if !new && update.is_none() && !episode {
-                let close = memory_recall::similar(&bank, &entry, 3)?;
+                let close = memory_recall::similar(bank, &entry, 3)?;
                 if !close.is_empty() {
                     if json {
                         print!("{}", pretty(&serde_json::json!({ "similar": close }))?);
@@ -1765,10 +1812,15 @@ fn run_memory(
                     return Ok(ExitCode::SUCCESS);
                 }
             }
-            let id = memory::write(&bank, &entry)?;
+            let id = memory::write(bank, &entry)?;
+            let which = memory::bank_of(bank).as_str();
             print!(
                 "{}",
-                plain_or_json(&format!("remembered {id}"), json, serde_json::json!({ "id": id }))?
+                plain_or_json(
+                    &format!("remembered {id} ({which} bank)"),
+                    json,
+                    serde_json::json!({ "id": id, "bank": which })
+                )?
             );
         }
         Command::Recall {
@@ -1780,8 +1832,8 @@ fn run_memory(
             limit,
             budget,
         } => {
-            let found = memory_recall::recall(
-                &bank,
+            let found = memory_recall::recall_in(
+                &banks,
                 &RecallQuery {
                     text: query.join(" "),
                     scope,
@@ -1796,7 +1848,7 @@ fn run_memory(
             print!("{}", render_recall(&found, json)?);
         }
         Command::Forget { id } => {
-            let tombstone = memory::forget(&bank, &id)?;
+            let tombstone = memory::forget_in(&banks, &id)?;
             print!(
                 "{}",
                 plain_or_json(
@@ -1807,6 +1859,88 @@ fn run_memory(
             );
         }
         _ => {}
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `stone project`: the user's project list.
+fn run_project(command: &ProjectCommand, start: &std::path::Path, json: bool) -> anyhow::Result<ExitCode> {
+    let file = projects::default_file()?;
+    match command {
+        ProjectCommand::Add { path, prefix } => {
+            let root = match path {
+                Some(p) if p.is_absolute() => p.clone(),
+                Some(p) => start.join(p),
+                None => start.to_path_buf(),
+            };
+            if !root.is_dir() {
+                anyhow::bail!("{} is not a folder", root.display());
+            }
+            let created = if root.join("stone").join("config.yml").is_file() {
+                false
+            } else {
+                init_with(&root, prefix.as_deref(), false)?;
+                true
+            };
+            let done = projects::add(&file, &root)?;
+            let repo = Repo::open(&root)?;
+            let problems = repo.check()?;
+            let index = repo.write_index(false)?;
+            let errors = problems.iter().filter(|p| p.severity == Severity::Error).count();
+            if json {
+                print!(
+                    "{}",
+                    pretty(&serde_json::json!({
+                        "project": done.project,
+                        "added": done.added,
+                        "created": created,
+                        "problems": problems.len(),
+                        "errors": errors,
+                        "index_changed": index.changed,
+                    }))?
+                );
+            } else {
+                let verb = if done.added { "added" } else { "already listed" };
+                println!("{verb}: {}  {}", done.project.name, done.project.path);
+                if created {
+                    println!("created the store: {}/stone", done.project.path);
+                }
+                println!(
+                    "check: {}",
+                    match (errors, problems.len()) {
+                        (0, 0) => "no problems".to_string(),
+                        (e, n) => format!("{e} errors, {} warnings; run `stone check` in the project", n - e),
+                    }
+                );
+                println!("index: {}", if index.changed { "written" } else { "up to date" });
+                let map = repo.project_map()?;
+                print!("{}", render_project_map(&map, false, Some(MAP_CAP))?);
+            }
+        }
+        ProjectCommand::List => {
+            let list = projects::load(&file)?;
+            if json {
+                print!("{}", pretty(&list)?);
+            } else if list.is_empty() {
+                println!("no projects listed; add one with `stone project add <path>`");
+            } else {
+                for p in &list {
+                    let state = if p.present { "" } else { "  (no store)" };
+                    println!("{}  {}{state}", p.name, p.path);
+                }
+            }
+        }
+        ProjectCommand::Remove { project } => {
+            let gone = projects::remove(&file, project)?;
+            print!(
+                "{}",
+                plain_or_json(
+                    &format!("removed {} from the list; its files stay", gone.name),
+                    json,
+                    serde_json::json!({ "removed": gone })
+                )?
+            );
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

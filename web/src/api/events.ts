@@ -1,5 +1,6 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { apiUrl } from "./project";
 import type { CodeEvent } from "./types/CodeEvent";
 import type { ErrorEvent as RefreshErrorEvent } from "./types/ErrorEvent";
 import type { ItemsEvent } from "./types/ItemsEvent";
@@ -76,7 +77,7 @@ export function connectEvents(
   onState: (state: EventsState) => void,
   options: EventsOptions = {},
 ): () => void {
-  const url = options.url ?? "/api/events";
+  const url = options.url ?? apiUrl("/api/events");
   const create = options.createSource ?? ((u: string) => new EventSource(u));
   const baseDelay = options.baseDelay ?? 1000;
   const maxDelay = options.maxDelay ?? 30_000;

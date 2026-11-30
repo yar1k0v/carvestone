@@ -2,7 +2,8 @@ import { useLocation } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { AppLink } from "@/components/markdown/AppLink";
 import { cn } from "@/lib/utils";
-import { isActive, type NavGroup, useBrand } from "./nav";
+import { isActive, type NavGroup } from "./nav";
+import { ProjectPicker } from "./ProjectPicker";
 
 /** The sidebar groups; the same on a wide screen and in the phone drawer. */
 export function NavLinks({ groups }: { groups: NavGroup[] }) {
@@ -51,19 +52,6 @@ export function NavLinks({ groups }: { groups: NavGroup[] }) {
   );
 }
 
-/** The project name with its initial; the project picker comes later. */
-export function ProjectName() {
-  const brand = useBrand();
-  return (
-    <AppLink href="/" className="mx-2 mt-2 mb-0.5 flex min-w-0 items-center gap-[9px] rounded-[7px] px-2 py-1.5 font-semibold transition-colors hover:bg-muted">
-      <span aria-hidden className="grid size-[22px] shrink-0 place-items-center rounded-[5px] bg-primary text-xs font-bold text-primary-foreground">
-        {brand.slice(0, 1).toUpperCase()}
-      </span>
-      <span className="truncate">{brand}</span>
-    </AppLink>
-  );
-}
-
 /** The search button at the top of the sidebar; Ctrl K opens the same palette. */
 export function SearchButton({ onSearch }: { onSearch: () => void }) {
   return (
@@ -86,7 +74,7 @@ export function SearchButton({ onSearch }: { onSearch: () => void }) {
 export function Sidebar({ groups, onSearch }: { groups: NavGroup[]; onSearch: () => void }) {
   return (
     <aside className="hidden w-[232px] shrink-0 flex-col border-r bg-sidebar md:flex">
-      <ProjectName />
+      <ProjectPicker />
       <SearchButton onSearch={onSearch} />
       <NavLinks groups={groups} />
     </aside>

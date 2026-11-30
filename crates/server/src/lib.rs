@@ -9,6 +9,8 @@ mod error;
 mod events;
 mod extract;
 mod guard;
+mod hub;
+mod memory_api;
 mod native;
 mod routes;
 mod ui;
@@ -120,6 +122,8 @@ fn app(state: AppState) -> Router {
         .route("/api/arch/c4/container", get(routes::arch_c4_container))
         .route("/api/arch/c4/component/{*id}", get(routes::arch_c4_component))
         .route("/api/events", get(events::events))
+        .route("/api/memory", get(memory_api::list))
+        .route("/api/memory/{*rest}", axum::routing::post(memory_api::write))
         .fallback(routes::fallback)
         .layer(from_fn_with_state(state.clone(), cache::cached))
         .layer(from_fn_with_state(state.clone(), guard::guard))
@@ -270,7 +274,13 @@ pub async fn serve(repo: Repo, opts: ServeOpts) -> Result<(), ServerError> {
     } else {
         None
     };
-    let url = format!("http://{local}");
+    let hosts = Arc::clone(&state.hosts);
+    let home_repo = state.repo.clone();
+    let repo = state.repo.clone();
+    let router = app(state);
+    tokio::spawn(warm(router.clone(), repo));
+    let hub = Arc::new(hub::Hub::new(&home_repo, router.clone(), hosts, opts.watch, max_age));
+    let url = format!("http://{local}/p/{}/", hub.home_name());
     println!("stone serve: {url}");
     if !local.ip().is_loopback() {
         eprintln!("warning: no authentication; anyone on this network can edit");
@@ -278,9 +288,7 @@ pub async fn serve(repo: Repo, opts: ServeOpts) -> Result<(), ServerError> {
     if opts.open {
         open_browser(&url);
     }
-    let repo = state.repo.clone();
-    let router = app(state);
-    tokio::spawn(warm(router.clone(), repo));
+    let router = hub::routes(hub, router);
     axum::serve(listener, router)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

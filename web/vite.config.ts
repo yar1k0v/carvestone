@@ -17,7 +17,7 @@ export default defineConfig({
   server: {
     port: 5173,
     // `stone serve` answers the API; the dev server forwards to it.
-    proxy: { "/api": "http://127.0.0.1:4747" },
+    proxy: { "/api": "http://127.0.0.1:4747", "^/p/[^/]+/api": "http://127.0.0.1:4747" },
   },
   build: {
     outDir: "dist",

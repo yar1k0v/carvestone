@@ -62,6 +62,7 @@ pub mod prefetch;
 pub mod product;
 pub mod project_map;
 pub mod project_tree;
+pub mod projects;
 pub mod query;
 pub mod ready;
 pub mod refresh;

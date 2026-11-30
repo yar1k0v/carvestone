@@ -11,7 +11,8 @@ import { Breadcrumbs } from "./Breadcrumbs";
 import { useNav } from "./nav";
 import { OnThisPage, OnThisPageFolded } from "./OnThisPage";
 import { AsideContext, type Crumb, FrameContext, type FrameSetters, type OutlineEntry } from "./pageFrame";
-import { NavLinks, ProjectName, SearchButton, Sidebar } from "./Sidebar";
+import { ProjectPicker } from "./ProjectPicker";
+import { NavLinks, SearchButton, Sidebar } from "./Sidebar";
 import { type Theme, useTheme } from "./theme";
 import { TopProgress } from "./TopProgress";
 
@@ -158,7 +159,7 @@ export function Shell() {
         <Dialog open={menuOn === pathname} onOpenChange={(open) => setMenuOn(open ? pathname : null)}>
           <SheetContent>
             <DialogTitle className="sr-only">Menu</DialogTitle>
-            <ProjectName />
+            <ProjectPicker />
             <SearchButton
               onSearch={() => {
                 setMenuOn(null);

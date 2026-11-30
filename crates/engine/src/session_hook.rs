@@ -223,9 +223,8 @@ fn session_text(cx: &HookContext) -> Option<String> {
     if let Ok(Some(prefetch)) = project.prefetch(SESSION_PREFETCH_BUDGET) {
         parts.push(prefetch.text);
     }
-    if let Some(bank) = cx.bank
-        && let Ok(memories) = memory::list(bank, None, Some(project_name(project)))
-    {
+    let banks: Vec<&Repo> = [Some(project), cx.bank].into_iter().flatten().collect();
+    if let Ok(memories) = memory::list_in(&banks, None, Some(project_name(project))) {
         let mut rules = vec!["Rules:".to_string()];
         let mut used = tokens("Rules:");
         for memory in memories.into_iter().filter(|m| m.kind == "rule") {
@@ -255,7 +254,10 @@ fn prompt_text(payload: &serde_json::Value, cx: &HookContext) -> Option<String> 
     if prompt.chars().count() < MIN_PROMPT_CHARS {
         return None;
     }
-    let bank = cx.bank?;
+    let banks: Vec<&Repo> = [cx.project, cx.bank].into_iter().flatten().collect();
+    if banks.is_empty() {
+        return None;
+    }
     let mut out = format!(
         "Memories that may apply (`{} recall \"<words>\"` finds more):",
         cx.program
@@ -270,7 +272,7 @@ fn prompt_text(payload: &serde_json::Value, cx: &HookContext) -> Option<String> 
         budget: Some(PROMPT_BUDGET.saturating_sub(tokens(&out) + 1)),
         ..Default::default()
     };
-    let found = memory_recall::recall(bank, &query).ok()?;
+    let found = memory_recall::recall_in(&banks, &query).ok()?;
     let mut shown = 0;
     for recalled in &found.shown {
         let line = memory_recall::lines(recalled);

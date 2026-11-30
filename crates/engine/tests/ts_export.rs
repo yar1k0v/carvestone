@@ -21,8 +21,10 @@ use carvestone_engine::code_symbol::SymbolPage;
 use carvestone_engine::design::{Hld, Lld};
 use carvestone_engine::docs_list::DocRow;
 use carvestone_engine::history::{History, HistoryEntry};
+use carvestone_engine::memory::Memory;
 use carvestone_engine::modules::Module;
 use carvestone_engine::product::{FeatureDetail, Product, TaskFeature};
+use carvestone_engine::projects::ListedProject;
 use carvestone_engine::query::{GetResult, ListRow};
 use carvestone_engine::search::SearchResult;
 use carvestone_engine::stale::Stale;
@@ -82,6 +84,8 @@ fn ts_export() {
     Event::export_all(&cfg).unwrap();
     EventKind::export_all(&cfg).unwrap();
     NativeStatus::export_all(&cfg).unwrap();
+    Memory::export_all(&cfg).unwrap();
+    ListedProject::export_all(&cfg).unwrap();
 
     for name in [
         "ListRow",

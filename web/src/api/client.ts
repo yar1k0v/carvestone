@@ -1,3 +1,4 @@
+import { apiUrl } from "./project";
 import type { ErrorBody } from "./types/ErrorBody";
 
 /** A failed request: the server's sentence, its error kind and the HTTP status. */
@@ -44,7 +45,7 @@ function isErrorBody(value: unknown): value is ErrorBody {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(apiUrl(url), init);
   } catch {
     throw new ApiError("the server did not answer; check that `stone serve` is running", "offline", 0);
   }
@@ -67,6 +68,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 /** Typed access to the JSON API. The caller names the response type from `src/api/types`. */
 export const api = {
   get: <T>(path: string, query?: Query): Promise<T> => request<T>(withQuery(path, query)),
+  post: <T>(path: string, body?: unknown): Promise<T> =>
+    request<T>(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    }),
   patch: <T>(path: string, body: unknown): Promise<T> =>
     request<T>(path, {
       method: "PATCH",

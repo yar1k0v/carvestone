@@ -30,4 +30,6 @@ export const keys = {
   timeline: (params?: Query) => ["timeline", params ?? {}] as const,
   activity: (params: Query) => ["timeline", "activity", params] as const,
   config: () => ["config"] as const,
+  projects: () => ["projects"] as const,
+  memory: (params: Query) => ["memory", params] as const,
 };

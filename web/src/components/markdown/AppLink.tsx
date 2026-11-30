@@ -1,6 +1,7 @@
 import { useRouter } from "@tanstack/react-router";
 import { type ComponentProps, useEffect, useRef } from "react";
 import { prefetchHref } from "@/api/prefetch";
+import { appHref } from "@/api/project";
 import { internalClick } from "./nav";
 
 /** A pointer that rests this long means the link is wanted; one passing over it costs nothing. */
@@ -21,7 +22,7 @@ export function AppLink({ href, ...rest }: ComponentProps<"a"> & { href: string 
 
   return (
     <a
-      href={href}
+      href={appHref(href)}
       onClick={internalClick((to) => router.history.push(to), href)}
       onMouseEnter={intend}
       onMouseLeave={leave}

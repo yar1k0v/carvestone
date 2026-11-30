@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 
 use crate::brief::stem;
-use crate::memory::{self, Memory, NewMemory, first_line, is_date};
+use crate::memory::{self, Bank, Memory, NewMemory, first_line, is_date};
 use crate::repo::{EngineError, Repo};
 use crate::search::{content_words, words_of};
 use crate::tiers::tokens;
@@ -155,6 +155,11 @@ pub struct Recall {
 /// The memories that match `q.text`, this project before team before personal, cut to the limit
 /// and the budget, then printed oldest first.
 pub fn recall(repo: &Repo, q: &RecallQuery) -> Result<Recall, EngineError> {
+    recall_in(&[repo], q)
+}
+
+/// [`recall`] over several banks: a project bank's memories rank as this project's.
+pub fn recall_in(banks: &[&Repo], q: &RecallQuery) -> Result<Recall, EngineError> {
     let query = terms(&q.text);
     if query.is_empty() {
         return Err(EngineError::EmptyQuery);
@@ -169,9 +174,9 @@ pub fn recall(repo: &Repo, q: &RecallQuery) -> Result<Recall, EngineError> {
         }
     }
     let project = if q.all { None } else { q.project.as_deref() };
-    let mut candidates = memory::list(repo, q.scope.as_deref(), project)?;
+    let mut candidates = memory::list_in(banks, q.scope.as_deref(), project)?;
     if !q.all && q.project.is_none() && q.scope.is_none() {
-        candidates.retain(|m| m.scope == "team" || m.scope == "personal");
+        candidates.retain(|m| m.bank == Bank::Project || m.scope == "team" || m.scope == "personal");
     }
     candidates.retain(|m| {
         q.since.as_deref().is_none_or(|s| m.date() >= s) && q.until.as_deref().is_none_or(|u| m.date() <= u)
@@ -183,7 +188,7 @@ pub fn recall(repo: &Repo, q: &RecallQuery) -> Result<Recall, EngineError> {
         .into_iter()
         .zip(scores)
         .map(|(m, score)| {
-            let boost = if own.as_deref() == Some(m.scope.as_str()) {
+            let boost = if m.bank == Bank::Project || own.as_deref() == Some(m.scope.as_str()) {
                 PROJECT_BOOST
             } else if m.scope == "team" {
                 TEAM_BOOST
@@ -201,14 +206,17 @@ pub fn recall(repo: &Repo, q: &RecallQuery) -> Result<Recall, EngineError> {
     } else {
         q.limit.min(MAX_LIMIT)
     };
-    let every = memory::all(repo)?;
+    let mut every = Vec::new();
+    for bank in banks {
+        every.extend(memory::all(bank)?);
+    }
     let mut shown: Vec<Recalled> = Vec::new();
     let mut used = 0;
     for (_, m) in scored.into_iter().take(limit) {
         let replaced = m
             .supersedes
             .as_ref()
-            .and_then(|id| every.iter().find(|old| &old.id == id))
+            .and_then(|id| every.iter().find(|old| &old.id == id && old.bank == m.bank))
             .filter(|old| old.kind != "tombstone")
             .cloned();
         let recalled = Recalled { memory: m, replaced };
@@ -239,7 +247,13 @@ fn one_line(m: &Memory) -> String {
 pub fn lines(r: &Recalled) -> String {
     let m = &r.memory;
     let label = m.category.as_deref().unwrap_or(m.kind.as_str());
-    let mut out = format!("- [{}] {} {label}: {}", m.id, m.date(), one_line(m));
+    let mut out = format!(
+        "- [{}] {} {label} ({}): {}",
+        m.id,
+        m.date(),
+        m.bank.as_str(),
+        one_line(m)
+    );
     if let Some(old) = &r.replaced {
         let text: String = one_line(old).chars().take(100).collect();
         out.push_str(&format!(

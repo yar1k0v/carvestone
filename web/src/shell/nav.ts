@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Files, Flag, House, Network, NotebookText, Scale, Ship, SquareKanban } from "lucide-react";
+import { Brain, Files, Flag, House, Network, NotebookText, Scale, Ship, SquareKanban } from "lucide-react";
 import { useMemo } from "react";
 import type { ListRow } from "@/api/types/ListRow";
 import type { Part } from "@/api/types/Part";
@@ -61,7 +61,13 @@ export function navGroups(tasks: ListRow[], decisions: ListRow[], containers: Pa
         ...containers.map((part) => ({ label: part.title, href: serviceHref(part.id) })),
       ],
     },
-    { label: "Knowledge", entries: [{ label: "Decisions", href: "/docs?shelf=decisions", icon: Scale, count: waiting(proposed) }] },
+    {
+      label: "Knowledge",
+      entries: [
+        { label: "Decisions", href: "/docs?shelf=decisions", icon: Scale, count: waiting(proposed) },
+        { label: "Memory", href: "/memory", icon: Brain },
+      ],
+    },
   ];
 }
 

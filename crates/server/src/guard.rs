@@ -64,6 +64,26 @@ fn is_write(method: &Method) -> bool {
 }
 
 pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    match refused(&req, &state.hosts) {
+        Some(response) => response,
+        None => next.run(req).await,
+    }
+}
+
+/// `guard` for routers that hold the host rules alone, such as the project hub.
+pub(crate) async fn guard_hosts(
+    State(hosts): State<std::sync::Arc<AllowedHosts>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    match refused(&req, &hosts) {
+        Some(response) => response,
+        None => next.run(req).await,
+    }
+}
+
+/// The refusal for a request from a foreign host or a cross-site write, or `None` to let it pass.
+fn refused(req: &Request, hosts: &AllowedHosts) -> Option<Response> {
     let host = req
         .headers()
         .get(HOST)
@@ -71,10 +91,10 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
         .map(str::to_string)
         .or_else(|| req.uri().authority().map(|a| a.to_string()));
     let Some(host) = host else {
-        return ApiError::forbidden("host not allowed").into_response();
+        return Some(ApiError::forbidden("host not allowed").into_response());
     };
-    if !host_allowed(&host, &state.hosts) {
-        return ApiError::forbidden("host not allowed").into_response();
+    if !host_allowed(&host, hosts) {
+        return Some(ApiError::forbidden("host not allowed").into_response());
     }
     if is_write(req.method())
         && let Some(origin) = req.headers().get(ORIGIN)
@@ -84,10 +104,10 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
             .to_str()
             .ok()
             .and_then(|origin| origin.split_once("://"))
-            .is_some_and(|(_, authority)| host_allowed(authority, &state.hosts));
+            .is_some_and(|(_, authority)| host_allowed(authority, hosts));
         if !same_site {
-            return ApiError::forbidden("cross-site writes are not allowed").into_response();
+            return Some(ApiError::forbidden("cross-site writes are not allowed").into_response());
         }
     }
-    next.run(req).await
+    None
 }

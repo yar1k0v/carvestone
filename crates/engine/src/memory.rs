@@ -1,5 +1,6 @@
-//! The shared memory store: one store per machine (`STONE_MEMORY`, else `~/.stone/memory`) that
-//! every project and harness writes to. Each memory is one file under `stone/mem/` that is never
+//! Memory banks. The user bank is one store per machine (`STONE_MEMORY`, else `~/.stone/memory`)
+//! that every project and harness shares; the project bank is the project's own store, committed
+//! with it. Both hold memories the same way. Each memory is one file under `stone/mem/` that is never
 //! rewritten: a change is a new memory that supersedes the old one and forget writes a tombstone, so
 //! writes take no lock and git syncs of the store never conflict.
 
@@ -113,10 +114,40 @@ pub struct NewMemory {
     pub body: String,
 }
 
+/// Which bank a memory lives in: the project's own store or the user bank shared by every project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum Bank {
+    Project,
+    User,
+}
+
+impl Bank {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Bank::Project => "project",
+            Bank::User => "user",
+        }
+    }
+}
+
+/// The bank `repo` is: the user bank when its config is the memory store's, else a project bank.
+pub fn bank_of(repo: &Repo) -> Bank {
+    let config = &repo.store.config;
+    if config.project == "memory" && config.task_prefix == "MEM" {
+        Bank::User
+    } else {
+        Bank::Project
+    }
+}
+
 /// One memory as its file says.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Memory {
     pub id: String,
+    pub bank: Bank,
     pub title: String,
     pub kind: String,
     pub scope: String,
@@ -279,7 +310,8 @@ fn write_any(repo: &Repo, new: &NewMemory) -> Result<ItemId, EngineError> {
         Some(target) => {
             let snapshot = repo.snapshot()?;
             let (entry, _) = snapshot.resolve(target.trim())?;
-            let old = memory_of(entry).ok_or_else(|| EngineError::Invalid(format!("{} is not a memory", entry.id)))?;
+            let old = memory_of(entry, bank_of(repo))
+                .ok_or_else(|| EngineError::Invalid(format!("{} is not a memory", entry.id)))?;
             if old.kind == "tombstone" {
                 return Err(EngineError::Invalid(format!(
                     "{} is a tombstone; it cannot be superseded",
@@ -289,7 +321,7 @@ fn write_any(repo: &Repo, new: &NewMemory) -> Result<ItemId, EngineError> {
             if let Some(newer) = snapshot
                 .entries
                 .iter()
-                .filter_map(memory_of)
+                .filter_map(|e| memory_of(e, bank_of(repo)))
                 .find(|m| m.supersedes.as_deref() == Some(old.id.as_str()))
             {
                 return Err(EngineError::Invalid(format!(
@@ -382,7 +414,8 @@ fn write_any(repo: &Repo, new: &NewMemory) -> Result<ItemId, EngineError> {
 pub fn forget(repo: &Repo, id: &str) -> Result<ItemId, EngineError> {
     let snapshot = repo.snapshot()?;
     let (entry, _) = snapshot.resolve(id.trim())?;
-    let target = memory_of(entry).ok_or_else(|| EngineError::Invalid(format!("{} is not a memory", entry.id)))?;
+    let target =
+        memory_of(entry, bank_of(repo)).ok_or_else(|| EngineError::Invalid(format!("{} is not a memory", entry.id)))?;
     if target.kind == "tombstone" {
         return Err(EngineError::Invalid(format!("{} is a tombstone already", target.id)));
     }
@@ -397,7 +430,7 @@ pub fn forget(repo: &Repo, id: &str) -> Result<ItemId, EngineError> {
 }
 
 /// The memory an entry holds; `None` for any other item or an unreadable file.
-fn memory_of(entry: &Entry) -> Option<Memory> {
+fn memory_of(entry: &Entry, bank: Bank) -> Option<Memory> {
     let item = entry.item.as_ref()?;
     if item.item_type() != Some(ItemType::Memory) {
         return None;
@@ -407,6 +440,7 @@ fn memory_of(entry: &Entry) -> Option<Memory> {
     let list = |key: &str| doc.get_list(key).unwrap_or_default();
     Some(Memory {
         id: entry.id.to_string(),
+        bank,
         title: field("title").unwrap_or_default(),
         kind: field("kind").unwrap_or_default(),
         scope: field("scope").unwrap_or_default(),
@@ -426,7 +460,8 @@ fn memory_of(entry: &Entry) -> Option<Memory> {
 
 /// Every memory on disk, tombstones and replaced ones included, oldest first by (created, id).
 pub fn all(repo: &Repo) -> Result<Vec<Memory>, EngineError> {
-    let mut out: Vec<Memory> = repo.store.scan()?.iter().filter_map(memory_of).collect();
+    let bank = bank_of(repo);
+    let mut out: Vec<Memory> = repo.store.scan()?.iter().filter_map(|e| memory_of(e, bank)).collect();
     out.sort_by(|a, b| (&a.created, &a.id).cmp(&(&b.created, &b.id)));
     Ok(out)
 }
@@ -446,4 +481,33 @@ pub fn list(repo: &Repo, scope: Option<&str>, project: Option<&str>) -> Result<V
                 .is_none_or(|own| m.scope == "personal" || m.scope == "team" || m.scope == own)
         })
         .collect())
+}
+
+/// The memories that hold now in every bank given, each bank as [`list`] keeps them, banks in
+/// the order given.
+pub fn list_in(banks: &[&Repo], scope: Option<&str>, project: Option<&str>) -> Result<Vec<Memory>, EngineError> {
+    let mut out = Vec::new();
+    for bank in banks {
+        out.extend(list(bank, scope, project)?);
+    }
+    Ok(out)
+}
+
+/// The first bank, in the order given, that holds a memory with this id.
+pub fn holder<'a>(banks: &[&'a Repo], id: &str) -> Option<&'a Repo> {
+    banks.iter().copied().find(|bank| {
+        bank.snapshot().ok().is_some_and(|snapshot| {
+            snapshot
+                .resolve(id.trim())
+                .is_ok_and(|(entry, _)| memory_of(entry, bank_of(bank)).is_some())
+        })
+    })
+}
+
+/// Forgets a memory of whichever bank holds it, the first given first.
+pub fn forget_in(banks: &[&Repo], id: &str) -> Result<ItemId, EngineError> {
+    match holder(banks, id) {
+        Some(bank) => forget(bank, id),
+        None => Err(EngineError::Invalid(format!("no bank holds a memory {}", id.trim()))),
+    }
 }
