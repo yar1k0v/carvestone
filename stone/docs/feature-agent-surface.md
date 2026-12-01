@@ -3,7 +3,7 @@ type: document
 title: Agent surface
 status: draft
 created: 2026-11-11
-generated: { by: claude-code, at: '2026-12-01T09:32:30+00:00' }
+generated: { by: claude-code, at: '2026-12-01T13:09:31+00:00' }
 description: How an agent reads from and writes to Stone, through the CLI, search, guides and a read-only MCP server.
 components: [arch/carvestone/stone/cli, arch/carvestone/stone/mcp, arch/carvestone/stone/engine]
 links: [ADR-7, ADR-21]
@@ -86,10 +86,10 @@ An agent is only as good as the context it gets. The agent surface is how any ag
 
 ## Read hook
 
-With `stone hook` as a Claude Code PreToolUse hook on Read and Grep, the agent gets a one-line note before the call runs. A Read of a file stone indexes gets `stone code outline <file>`, which lists its symbols with line ranges, so the agent reads only the range it needs. A Grep for a plain name the index knows (letters, digits, `_`, with `::` or `.` between parts) gets `stone code find <name>`. Any other tool, a regex, an unindexed file, a path outside the root, invalid JSON or any error prints nothing.
+With `stone hook` as a Claude Code PreToolUse hook on Read, Grep and Bash, the agent gets a one-line note before the call runs. A Read of a file stone indexes gets `stone code outline <file>`, which lists its symbols with line ranges, so the agent reads only the range it needs. A Grep for a plain name the index knows (letters, digits, `_`, with `::` or `.` between parts) gets `stone code find <name>`. So does a shell `grep`, `egrep`, `fgrep`, `rg` or `git grep` of such a name in a Bash command, or in the shell commands of a REPL call when the hook JSON carries them; the pattern is the first argument, or the one after `-e`, `--regexp` or `--`, and a pattern read with `-f` gets nothing. Any other tool or command, a regex, an unindexed file, a path outside the root, invalid JSON or any error prints nothing.
 
-The note goes in `additionalContext`. It never blocks: stone prints no `permissionDecision`, and the Read or Grep runs as asked. `stone hook claude-code pre-tool-use` gives the same answer. Stone does not edit the settings for it ([[ADR-22]]); paste this into `.claude/settings.json`:
+The note goes in `additionalContext`. It never blocks: stone prints no `permissionDecision`, and the Read, Grep or Bash call runs as asked. `stone hook claude-code pre-tool-use` gives the same answer. Stone does not edit the settings for it ([[ADR-22]]); paste this into `.claude/settings.json`:
 
 ```json
-{"hooks":{"PreToolUse":[{"matcher":"Read|Grep","hooks":[{"type":"command","command":"stone hook"}]}]}}
+{"hooks":{"PreToolUse":[{"matcher":"Read|Grep|Bash","hooks":[{"type":"command","command":"stone hook"}]}]}}
 ```

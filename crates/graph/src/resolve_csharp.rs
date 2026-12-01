@@ -8,10 +8,16 @@
 //! A member call `x.M()` is exact when the receiver's declared type is known
 //! (typed local, parameter, field, property, `this`, `new T()`, `var x = new
 //! T()`) and the type, or a base of it, declares `M`.
+//!
+//! Beyond calls: `a.Prop` and a bare `Prop` (a property, field or enum member read or written)
+//! reference the member when the repository declares it (never by name alone); the types of
+//! `AddScoped<IX, X>()` and its kin reference those types; `Send(new Cmd())` / `Send(cmd)` and
+//! `Publish(..)` call, as a guess, the `Handle` of every class that has a `...Handler<Cmd, ..>`
+//! base.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::csharp_types::{Binding, binding_var, parse_binding};
+use crate::csharp_types::{Binding, binding_var, parse_binding, untag};
 use crate::facts::{DeclKind, ImportDecl, Lang, RefKind, RefSite};
 use crate::project::ProjectKind;
 use crate::resolve::{Bucket, Edge, Node, Resolver, SymRef, WORKSPACE_SCOPE, World, finish};
@@ -133,6 +139,8 @@ struct Index<'w> {
     bindings: Vec<BTreeMap<&'w str, Vec<Bound>>>,
     members_by_name: BTreeMap<&'w str, Vec<SymRef>>,
     types_by_name: BTreeMap<&'w str, Vec<SymRef>>,
+    /// Per request type, the `Handle` methods of the classes that handle it (`IRequestHandler<Req, _>`).
+    handlers: BTreeMap<Key, Vec<SymRef>>,
 }
 
 impl<'w> Index<'w> {
@@ -151,6 +159,7 @@ impl<'w> Index<'w> {
             bindings: Vec::new(),
             members_by_name: BTreeMap::new(),
             types_by_name: BTreeMap::new(),
+            handlers: BTreeMap::new(),
         };
 
         for (f, file) in files.iter().enumerate() {
@@ -211,6 +220,7 @@ impl<'w> Index<'w> {
 
         index.compute_tiers(&paths);
         index.compute_bases();
+        index.compute_handlers();
         index
     }
 
@@ -264,6 +274,63 @@ impl<'w> Index<'w> {
             bases.insert(key.clone(), found);
         }
         self.bases = bases;
+    }
+
+    /// The `Handle` methods of every class that says it handles a request type
+    /// (`class H : IRequestHandler<Req, R>`, `INotificationHandler<Evt>`), by request type. A class
+    /// with several `Handle` overloads gives the ones that take the request.
+    fn compute_handlers(&mut self) {
+        let mut handlers: BTreeMap<Key, Vec<SymRef>> = BTreeMap::new();
+        for (file, facts) in self.world.files().iter().enumerate() {
+            if facts.lang != Lang::CSharp {
+                continue;
+            }
+            for site in &facts.refs {
+                let Some(("handler", qualifier)) = untag(site) else {
+                    continue;
+                };
+                let Some(class) = self.enclosing_type_decl(file, site.scope) else {
+                    continue;
+                };
+                let request = match self.lookup_type(file, site.scope, &tagged_path(site, qualifier)).as_slice() {
+                    [only] => only.clone(),
+                    _ => continue,
+                };
+                let class_key = (self.file_project[file], self.world.decl(class).qname.clone());
+                let Some(handles) = self.types.get(&class_key).and_then(|info| info.members.get("Handle")) else {
+                    continue;
+                };
+                let typed: Vec<SymRef> = handles
+                    .iter()
+                    .copied()
+                    .filter(|handle| takes_request(&self.world.decl(*handle).signature, &site.name))
+                    .collect();
+                let chosen = match (typed.is_empty(), handles.as_slice()) {
+                    (false, _) => typed,
+                    (true, [only]) => vec![*only],
+                    _ => continue,
+                };
+                handlers.entry(request).or_default().extend(chosen);
+            }
+        }
+        for list in handlers.values_mut() {
+            list.sort();
+            list.dedup();
+        }
+        self.handlers = handlers;
+    }
+
+    /// The type declaration a scope sits in, or is.
+    fn enclosing_type_decl(&self, file: usize, scope: Option<usize>) -> Option<SymRef> {
+        let mut current = scope;
+        while let Some(index) = current {
+            let decl = self.decl_at(file, index)?;
+            if decl.kind == DeclKind::Type {
+                return Some(SymRef { file, decl: index });
+            }
+            current = decl.parent;
+        }
+        None
     }
 
     // ------------------------------------------------------------ scopes
@@ -530,10 +597,22 @@ impl<'w> Index<'w> {
                     let (found, exact) = self.resolve_base(file, site);
                     (Targets::Decls(found), exact)
                 }
-                RefKind::References => match self.resolve_binding(file, site) {
-                    Some((found, exact)) => (Targets::Decls(found), exact),
-                    None => continue,
-                },
+                RefKind::References => {
+                    let resolved = match untag(site) {
+                        Some(("type" | "handler", qualifier)) => self.resolve_type_use(file, site, qualifier),
+                        Some(("send" | "sendvar", _)) => {
+                            self.resolve_send(file, site, edges);
+                            None
+                        }
+                        Some(_) => None,
+                        None if parse_binding(site).is_some() => self.resolve_binding(file, site),
+                        None => self.resolve_use(file, site),
+                    };
+                    match resolved {
+                        Some((found, exact)) => (Targets::Decls(found), exact),
+                        None => continue,
+                    }
+                }
                 // Imports are the project pass's; dispatch is made from resolved edges, never from
                 // a site here.
                 RefKind::Imports | RefKind::Dispatch => continue,
@@ -665,6 +744,100 @@ impl<'w> Index<'w> {
         Some(exact_if_one(self.canonicals(&types)))
     }
 
+    /// A type written for a purpose (a DI registration, the request of a handler). Types outside
+    /// the repository give no edge; a name that several types share is not guessed.
+    fn resolve_type_use(&self, file: usize, site: &RefSite, qualifier: Option<&str>) -> Option<(Vec<SymRef>, bool)> {
+        let types = self.lookup_type(file, site.scope, &tagged_path(site, qualifier));
+        if types.is_empty() {
+            return match self.types_by_name.get(site.name.as_str()).map(Vec::as_slice) {
+                Some([only]) => Some((vec![*only], false)),
+                _ => None,
+            };
+        }
+        Some(exact_if_one(self.canonicals(&types)))
+    }
+
+    /// A property, field or enum member read or written, as `a.Prop` or as a bare `Prop`. Only a
+    /// member the repository declares gives an edge: never a name guess.
+    fn resolve_use(&self, file: usize, site: &RefSite) -> Option<(Vec<SymRef>, bool)> {
+        let name = site.name.as_str();
+        match site.qualifier.as_deref() {
+            None => {
+                let mut current = site.scope;
+                while let Some(index) = current {
+                    let decl = self.decl_at(file, index)?;
+                    if decl.kind == DeclKind::Type {
+                        let key = (self.file_project[file], decl.qname.clone());
+                        let members = self.find_members(&key, name);
+                        if !members.is_empty() {
+                            // A local the extractor could not see may hide the member.
+                            return Some((exact_if_one(members).0, false));
+                        }
+                    } else if self.bindings[file]
+                        .get(name)
+                        .is_some_and(|bound| bound.iter().any(|b| b.scope == index))
+                    {
+                        return None;
+                    }
+                    current = decl.parent;
+                }
+                let statics = self.static_using_members(file, name);
+                (!statics.is_empty()).then(|| (exact_if_one(statics).0, false))
+            }
+            Some("base") => {
+                for key in self.enclosing_types(file, site.scope).into_iter().take(1) {
+                    for base in self.bases.get(&key).into_iter().flatten() {
+                        let members = self.find_members(base, name);
+                        if !members.is_empty() {
+                            return Some(exact_if_one(members));
+                        }
+                    }
+                }
+                None
+            }
+            Some(receiver) => {
+                let key = self.receiver_type(file, site.scope, site.line, receiver)?;
+                let members = self.find_members(&key, name);
+                if !members.is_empty() {
+                    return Some(exact_if_one(members));
+                }
+                let nested = self.nested_key(key.0, &key.1, name)?;
+                Some(exact_if_one(vec![self.canonical(&nested)]))
+            }
+        }
+    }
+
+    /// `Send(new Cmd())` and `Send(cmd)` call the `Handle` of whatever handles `Cmd`. The link is
+    /// a guess: the mediator decides at run time.
+    fn resolve_send(&self, file: usize, site: &RefSite, edges: &mut Vec<Edge>) {
+        let request = match untag(site) {
+            Some(("send", qualifier)) => {
+                match self.lookup_type(file, site.scope, &tagged_path(site, qualifier)).as_slice() {
+                    [only] => only.clone(),
+                    _ => return,
+                }
+            }
+            Some(("sendvar", _)) => match self.variable_type(file, site.scope, site.line, &site.name) {
+                Some(Some(key)) => key,
+                _ => return,
+            },
+            _ => return,
+        };
+        for handle in self.handlers.get(&request).into_iter().flatten() {
+            edges.push(Edge {
+                src: Node::Decl(SymRef {
+                    file,
+                    decl: site.scope.unwrap_or(0),
+                }),
+                dst: Some(Node::Decl(*handle)),
+                dst_name: self.world.decl(*handle).qname.clone(),
+                kind: RefKind::Calls,
+                exact: false,
+                line: site.line,
+            });
+        }
+    }
+
     fn canonicals(&self, keys: &[Key]) -> Vec<SymRef> {
         keys.iter().map(|key| self.canonical(key)).collect()
     }
@@ -715,4 +888,25 @@ fn site_path(site: &RefSite) -> String {
 
 fn contains(root: &str, path: &str) -> bool {
     root.is_empty() || path.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The type a tagged site names, as one dotted path.
+fn tagged_path(site: &RefSite, qualifier: Option<&str>) -> String {
+    match qualifier {
+        Some(qualifier) => format!("{qualifier}.{}", site.name),
+        None => site.name.clone(),
+    }
+}
+
+/// Whether a `Handle` signature takes `request` as its first parameter.
+fn takes_request(signature: &str, request: &str) -> bool {
+    let Some(at) = signature.find("Handle(") else {
+        return false;
+    };
+    let first = signature[at + "Handle(".len()..].split([',', ')']).next().unwrap_or("");
+    let Some((written, _)) = first.trim().rsplit_once(' ') else {
+        return false;
+    };
+    let written = written.split('<').next().unwrap_or(written).trim_end_matches('?');
+    written == request || written.ends_with(&format!(".{request}"))
 }

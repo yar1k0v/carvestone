@@ -1,8 +1,11 @@
 //! Declared types of variables. A typed local, parameter, field, property or
 //! foreach variable becomes a `References` site: `name` and the type's own
 //! qualifier name the type, and the site's `qualifier` is `"<variable>:<type
-//! qualifier>"`. C# extraction emits no other `References` sites, so the
-//! resolver reads every one of them as such a binding.
+//! qualifier>"`. The other `References` sites have a qualifier without a `:`: a
+//! plain dotted receiver (or none) is a read of a member (`a.Prop`, a bare
+//! `Prop`); `#tag#qualifier` is a type written for a purpose: `type` (a DI
+//! registration), `handler` (the request of a `...Handler<Req>` base), `send`
+//! (`Send(new Req())`), `sendvar` (`Send(x)`, `name` is `x`).
 
 use tree_sitter::Node;
 
@@ -29,6 +32,20 @@ impl Binding {
             None => self.type_name.clone(),
         }
     }
+}
+
+/// The qualifier of a type site written for a purpose: `#tag#qualifier`.
+pub(crate) fn tagged(tag: &str, qualifier: Option<&str>) -> String {
+    format!("#{tag}#{}", qualifier.unwrap_or_default())
+}
+
+/// The purpose and the type's own qualifier of a site made by [`tagged`].
+pub(crate) fn untag(site: &RefSite) -> Option<(&str, Option<&str>)> {
+    if site.kind != RefKind::References {
+        return None;
+    }
+    let (tag, qualifier) = site.qualifier.as_deref()?.strip_prefix('#')?.split_once('#')?;
+    Some((tag, (!qualifier.is_empty()).then_some(qualifier)))
 }
 
 /// The variable name of a binding site.

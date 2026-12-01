@@ -1,6 +1,7 @@
 //! Product workspace: one stone over a product whose code lives in several git repos.
 
 use carvestone_engine::code::{CodeQuery, find, uses};
+use carvestone_engine::code_find::Occurrence;
 use carvestone_engine::search::Hit;
 use carvestone_engine::session_hook;
 use carvestone_engine::why::why;
@@ -15,6 +16,10 @@ fn query(target: &str) -> CodeQuery {
 }
 
 fn paths(hits: &[Hit]) -> Vec<&str> {
+    hits.iter().map(|hit| hit.path.as_str()).collect()
+}
+
+fn found_paths(hits: &[Occurrence]) -> Vec<&str> {
     hits.iter().map(|hit| hit.path.as_str()).collect()
 }
 
@@ -64,9 +69,9 @@ fn code_in_every_repo_is_found_from_the_product_root_and_a_use_crosses_repos() {
     let repo = store.repo();
 
     let total = find(&repo, &query("total")).unwrap();
-    assert!(paths(&total.hits).contains(&"api/src/orders.rs"));
+    assert!(found_paths(&total.hits).contains(&"api/src/orders.rs"));
     let checkout = find(&repo, &query("checkout")).unwrap();
-    assert!(paths(&checkout.hits).contains(&"portal/src/cart.rs"));
+    assert!(found_paths(&checkout.hits).contains(&"portal/src/cart.rs"));
     let used = uses(&repo, &query("total")).unwrap();
     assert!(paths(&used.hits).contains(&"portal/src/cart.rs"));
 }

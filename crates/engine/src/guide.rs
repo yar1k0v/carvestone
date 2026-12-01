@@ -215,6 +215,7 @@ pub const CLI_COMMANDS: &[&str] = &[
     "list",
     "search",
     "code",
+    "project",
     "brief",
     "context",
     "init",

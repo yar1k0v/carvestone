@@ -4,4 +4,4 @@ import type { Bank } from "./Bank";
 /**
  * One memory as its file says.
  */
-export type Memory = { id: string, bank: Bank, title: string, kind: string, scope: string, category?: string, about?: Array<string>, keys?: Array<string>, source?: string, harness?: string, branch?: string, created: string, valid_from: string, checked: string, supersedes?: string, body: string, };
+export type Memory = { id: string, bank: Bank, title: string, kind: string, scope: string, category: string | null, about: Array<string>, keys: Array<string>, source: string | null, harness: string | null, branch: string | null, created: string, valid_from: string, checked: string, supersedes: string | null, body: string, };

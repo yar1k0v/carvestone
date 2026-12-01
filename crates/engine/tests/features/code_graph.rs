@@ -1,6 +1,7 @@
 //! Code graph: a definition and its call sites are found, and a changed file shows in the next query.
 
 use carvestone_engine::code::{CodeQuery, find, uses};
+use carvestone_engine::code_find::Occurrence;
 use carvestone_engine::search::Hit;
 
 use crate::support::Store;
@@ -14,6 +15,11 @@ fn query(target: &str) -> CodeQuery {
 
 /// The file of every hit.
 fn paths(hits: &[Hit]) -> Vec<&str> {
+    hits.iter().map(|hit| hit.path.as_str()).collect()
+}
+
+/// The file of every find occurrence.
+fn found_paths(hits: &[Occurrence]) -> Vec<&str> {
     hits.iter().map(|hit| hit.path.as_str()).collect()
 }
 
@@ -306,11 +312,11 @@ fn each_language_finds_a_definition_and_its_call_site_in_another_file() {
         let repo = store.repo();
         let found = find(&repo, &query(name)).unwrap();
         let used = uses(&repo, &query(name)).unwrap();
-        let found_lines: Vec<String> = found.hits.iter().map(Hit::line).collect();
+        let found_lines: Vec<String> = found.hits.iter().map(Occurrence::line).collect();
         let used_lines: Vec<String> = used.hits.iter().map(Hit::line).collect();
         for want in want_find {
             assert!(
-                paths(&found.hits).contains(&file_of(want)),
+                found_paths(&found.hits).contains(&file_of(want)),
                 "{lang} find: {want}; got {found_lines:?}"
             );
         }
@@ -362,17 +368,8 @@ fn a_changed_file_shows_in_the_next_query() {
 fn an_empty_answer_says_what_is_not_indexed() {
     let store = rust_project();
     let repo = store.repo();
-    let rows = [
-        ("uses", uses(&repo, &query("total")).unwrap().gap),
-        ("find", find(&repo, &query("zzz")).unwrap().gap),
-    ];
-    for (command, gap) in rows {
-        let gap = gap.unwrap_or_else(|| panic!("{command} has no gap"));
-        let lines: Vec<&str> = gap.lines().collect();
-        assert_eq!(lines.len(), 3, "{command}: {gap}");
-        assert_eq!(
-            lines[1], "not indexed: string literals, nested config keys",
-            "{command}"
-        );
-    }
+    let gap = uses(&repo, &query("total")).unwrap().gap.expect("uses has no gap");
+    let lines: Vec<&str> = gap.lines().collect();
+    assert_eq!(lines.len(), 3, "uses: {gap}");
+    assert_eq!(lines[1], "not indexed: string literals, nested config keys");
 }

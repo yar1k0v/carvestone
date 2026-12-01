@@ -6,7 +6,8 @@
 export type DocRow = { id: string, title: string, 
 /**
  * The family the doc belongs to: its folder, else the first word of its name (`lld`,
- * `feature`, `runbook`); `other` when too few others share it.
+ * `feature`, `runbook`); `other` when too few others share it. Plans are `plan` and
+ * references `reference`.
  */
 group: string, 
 /**

@@ -28,8 +28,8 @@ use crate::timeline::Date;
 pub const DEFAULT_BUDGET: usize = 2000;
 /// Entry rows listed per component.
 const ENTRIES_PER_COMPONENT: usize = 10;
-/// Precedent lines listed.
-const PRECEDENTS_SHOWN: usize = 3;
+/// Precedent lines listed: a fixed reserve, so large outlines never push them out of the brief.
+const PRECEDENTS_SHOWN: usize = 2;
 /// Finished tasks listed in the brief of a doc, decision, plan or architecture item.
 const PRECEDENTS_SHOWN_ITEM: usize = 5;
 /// Finished tasks asked for per component before the word filter picks the ones shown.
@@ -692,7 +692,10 @@ fn precedents_part(repo: &Repo, label: &str) -> Option<Part> {
         Ok(found) => found.hits.iter().map(|hit| hit.line()).collect(),
         Err(error) => vec![format!("not available: {}", one_line(&error))],
     };
-    Some(Part::optional("precedents", Some("Precedents:"), lines))
+    // Critical: the budget goes to the optional outlines only after this small reserve.
+    let mut part = Part::critical("precedents", lines);
+    part.heading = Some("Precedents:".to_string());
+    Some(part)
 }
 
 /// An error on one line, so a cut by lines never splits it.

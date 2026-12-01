@@ -227,14 +227,17 @@ fn find_target<'a>(snapshot: &'a Snapshot, input: &str) -> Result<&'a Entry, Eng
     let cleaned = cleaned.trim_start_matches("./");
     let cleaned = cleaned.strip_prefix("stone/").unwrap_or(cleaned);
     let id = ItemId::from_path(cleaned);
-    snapshot
-        .entries
-        .iter()
-        .find(|e| e.id == id)
-        .ok_or_else(|| EngineError::NotFound {
+    if let Some(entry) = snapshot.entries.iter().find(|e| e.id == id) {
+        return Ok(entry);
+    }
+    // An item id such as `CS-1`, as `--rename` takes it; a section anchor names no whole item.
+    match snapshot.resolve(input) {
+        Ok((entry, None)) => Ok(entry),
+        _ => Err(EngineError::NotFound {
             id: input.trim().to_string(),
             suggestion: None,
-        })
+        }),
+    }
 }
 
 /// The id a dry run shows in place of the number it cannot allocate without the lock.

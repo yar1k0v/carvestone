@@ -7,7 +7,7 @@
 //! for prose files. The match is by text, so a `call` is a call of something with this name, not
 //! proven to be this symbol.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use carvestone_graph::{Lang, LiteralKind, LiteralSpan, lang_of, literal_spans};
@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::code::{CodeQuery, effective_limit, escape_glob, escape_like};
 use crate::code_index::{list_files, still_building_note};
+use crate::code_rank::is_test_path;
 use crate::repo::{EngineError, Repo};
 use crate::tiers;
 
@@ -26,6 +27,8 @@ const DEFINITION_ROWS: i64 = 5000;
 const MAX_FILE_BYTES: u64 = 2_000_000;
 /// Doc lines listed without `--docs`; more than this collapses to a count of doc files.
 pub(crate) const DOC_LINES_SHOWN: usize = 5;
+/// Call edges read per definition for the call sites the text scan cannot see.
+const GRAPH_CALL_ROWS: i64 = 200;
 /// Characters of a snippet kept.
 const SNIPPET_CHARS: usize = 160;
 
@@ -146,6 +149,7 @@ pub struct FindResult {
     pub left_out: Option<tiers::LeftOut>,
     /// Set when the doc lines were folded: the doc files that hold them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DocFile>>", optional))]
     pub collapsed_docs: Vec<DocFile>,
     /// What a `call` is, set when calls are listed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -508,14 +512,15 @@ fn definitions(
     let like = format!("%{}%", escape_like(words.longest()));
     let colons = format!("*::{}", escape_glob(text));
     let dot = format!("*.{}", escape_glob(text));
+    let hash = format!("*#{}", escape_glob(text));
     let mut stmt = conn.prepare(
         "SELECT s.id, s.file_id, s.qname, s.name, s.kind, s.signature, s.line_start, s.line_end, s.is_test, f.path \
          FROM symbols s JOIN files f ON f.id = s.file_id \
-         WHERE (s.name LIKE ?1 ESCAPE '\\' OR s.qname = ?2 OR s.qname GLOB ?3 OR s.qname GLOB ?4) \
+         WHERE (s.name LIKE ?1 ESCAPE '\\' OR s.qname = ?2 OR s.qname GLOB ?3 OR s.qname GLOB ?4 OR s.qname GLOB ?7) \
            AND (?5 IS NULL OR s.kind = ?5) AND (?5 = 'file' OR s.kind != 'file') \
          LIMIT ?6",
     )?;
-    let rows = stmt.query_map(params![like, text, colons, dot, kind, DEFINITION_ROWS], |row| {
+    let rows = stmt.query_map(params![like, text, colons, dot, kind, DEFINITION_ROWS, hash], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, i64>(1)?,
@@ -538,7 +543,8 @@ fn definitions(
         }
         let tail = qname == text
             || qname.ends_with(&format!("::{text}"))
-            || qname.ends_with(&format!(".{text}"));
+            || qname.ends_with(&format!(".{text}"))
+            || qname.ends_with(&format!("#{text}"));
         if qualified_name {
             if !tail {
                 continue;
@@ -713,6 +719,108 @@ fn label_file(
     Ok(out)
 }
 
+/// Call sites the text scan cannot see: a line that calls a definition without writing its name
+/// (`Send(new Cmd())` calls the `Handle` of the handler of `Cmd`). They come from the graph's
+/// `calls` edges into the definition, and from the `calls` edges into the base member it
+/// implements (a `dispatch` edge links the two). A line the scan already has is not listed twice;
+/// each is labelled `call` and names the symbol it sits in.
+fn graph_calls(
+    root: &Path,
+    conn: &Connection,
+    defs: &[Definition],
+    seen: &HashSet<(String, u32)>,
+) -> Result<Vec<Occurrence>, EngineError> {
+    let targets: Vec<&Definition> = defs
+        .iter()
+        .filter(|def| matches!(def.occurrence.kind.as_deref(), Some("method" | "function")))
+        .collect();
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    // `edge_ends` is a view over a union: one query per definition would rebuild it for each one
+    // (minutes for a name with hundreds of definitions), so the edges of all of them are read in
+    // two queries and split by definition afterwards.
+    let id_list = |ids: &mut dyn Iterator<Item = i64>| ids.map(|id| id.to_string()).collect::<Vec<_>>().join(",");
+    let def_ids = id_list(&mut targets.iter().map(|def| def.id));
+    let mut bases: HashMap<i64, Vec<i64>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT d.dst_id, d.src_id FROM edge_ends d WHERE d.kind = 'dispatch' AND d.dst_id IN ({def_ids})"
+        ))?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (def_id, base_id) = row?;
+            bases.entry(def_id).or_default().push(base_id);
+        }
+    }
+    let mut all_ids: HashSet<i64> = targets.iter().map(|def| def.id).collect();
+    all_ids.extend(bases.values().flatten().copied());
+    let all_ids = id_list(&mut all_ids.iter().copied());
+    type CallRow = (String, u32, String, bool);
+    let mut sites: HashMap<i64, Vec<CallRow>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT e.dst_id, f.path, e.line, s.qname, s.is_test FROM edge_ends e              JOIN symbols s ON s.id = e.src_id JOIN files f ON f.id = e.file_id              WHERE e.kind = 'calls' AND e.dst_id IN ({all_ids})"
+        ))?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                (
+                    row.get::<_, String>(1)?,
+                    row.get::<_, u32>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, bool>(4)?,
+                ),
+            ))
+        })?;
+        for row in rows {
+            let (dst, site) = row?;
+            sites.entry(dst).or_default().push(site);
+        }
+    }
+    let mut lines: BTreeMap<String, Option<Vec<String>>> = BTreeMap::new();
+    let mut found: BTreeMap<(String, u32), Occurrence> = BTreeMap::new();
+    for def in targets {
+        let mut rows: Vec<&CallRow> = std::iter::once(&def.id)
+            .chain(bases.get(&def.id).into_iter().flatten())
+            .flat_map(|id| sites.get(id).into_iter().flatten())
+            .collect();
+        rows.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+        rows.truncate(GRAPH_CALL_ROWS as usize);
+        for row in rows {
+            let (path, line, qname, s_test) = row.clone();
+
+            let key = (path.clone(), line);
+            if seen.contains(&key) || found.contains_key(&key) || skipped_path(&path) {
+                continue;
+            }
+            let text = lines
+                .entry(path.clone())
+                .or_insert_with(|| {
+                    std::fs::read_to_string(root.join(&path))
+                        .ok()
+                        .map(|text| text.lines().map(str::to_string).collect())
+                })
+                .as_ref()
+                .and_then(|file| file.get(line.saturating_sub(1) as usize))
+                .map(|text| snippet(text))
+                .unwrap_or_default();
+            found.insert(
+                key,
+                Occurrence {
+                    label: if s_test || is_test_path(&path) { "test" } else { "call" }.to_string(),
+                    path,
+                    lines: [line, line],
+                    kind: None,
+                    symbol: Some(short_qname(&qname)),
+                    text,
+                },
+            );
+        }
+    }
+    Ok(found.into_values().collect())
+}
+
 // ---------------------------------------------------------------- the answer
 
 /// Every occurrence of the name or words in `q.target`, labelled.
@@ -739,6 +847,12 @@ pub(crate) fn find(repo: &Repo, conn: &Connection, q: &CodeQuery, kind: Option<&
         for file in &scanned {
             all.extend(label_file(conn, file, &words, &defs, &mut claimed)?);
         }
+        let seen: HashSet<(String, u32)> = all
+            .iter()
+            .filter(|occurrence| occurrence.label != "definition")
+            .map(|occurrence| (occurrence.path.clone(), occurrence.lines[0]))
+            .collect();
+        all.extend(graph_calls(&root, conn, &defs, &seen)?);
     }
 
     let mut counts = FindCounts::default();

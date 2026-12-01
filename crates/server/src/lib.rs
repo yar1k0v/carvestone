@@ -243,7 +243,7 @@ pub fn router(repo: Repo) -> Router {
 /// `router` plus a file watcher that feeds `/api/events`; the watcher runs while the guard lives.
 pub fn watched_router(repo: Repo) -> Result<(Router, Watcher), ServerError> {
     let state = local_state(repo);
-    let watcher = watch::start(state.repo.clone(), state.bus.clone())?;
+    let watcher = watch::start(state.repo.clone(), state.bus.clone(), state.native.clone())?;
     Ok((app(state), watcher))
 }
 
@@ -270,7 +270,7 @@ pub async fn serve(repo: Repo, opts: ServeOpts) -> Result<(), ServerError> {
     );
     // Held until the server stops; dropping it ends the watcher.
     let _watcher = if opts.watch {
-        Some(watch::start(state.repo.clone(), state.bus.clone())?)
+        Some(watch::start(state.repo.clone(), state.bus.clone(), state.native.clone())?)
     } else {
         None
     };

@@ -467,7 +467,11 @@ fn walk_sites(
             if let Some(site) = call_site(node, src, decls) {
                 refs.push(site);
             }
+            registration_sites(node, src, decls, refs);
+            send_site(node, src, decls, refs);
         }
+        "member_access_expression" => member_read(node, src, decls, refs),
+        "identifier" => bare_read(node, src, decls, refs),
         "object_creation_expression" => {
             if let Some(site) = creation_site(node, src, decls) {
                 refs.push(site);
@@ -562,6 +566,7 @@ fn collect_bases(node: Node, src: &str, decls: &[Decl], refs: &mut Vec<RefSite>)
         if name.is_empty() {
             continue;
         }
+        handler_site(type_node, src, decls, refs);
         let kind = if is_interface || (first_inherits && index == 0) {
             RefKind::Inherits
         } else {
@@ -576,6 +581,302 @@ fn collect_bases(node: Node, src: &str, decls: &[Decl], refs: &mut Vec<RefSite>)
             scope: scope_at(decls, line),
         });
         index += 1;
+    }
+}
+
+// ---------------------------------------------------------------- uses that are no call
+
+/// `Foo`, `A.B.Foo` or `A.Foo<int>` as the name and qualifier of a type site, `None` for what no
+/// repository type can be called: a keyword type, an array, a tuple, an alias-qualified name.
+fn type_parts(written: &str) -> Option<(String, Option<String>)> {
+    let collapsed = collapse(written);
+    let mut written = collapsed.trim();
+    written = written.strip_prefix("global::").unwrap_or(written);
+    while let Some(rest) = written.strip_suffix('?') {
+        written = rest.trim_end();
+    }
+    if written.is_empty() || written.ends_with(']') || written.contains(['(', ':']) {
+        return None;
+    }
+    let (name, qualifier) = split_qualified(written);
+    let plain = |part: &str| part.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+    if name.is_empty() || !plain(&name) || qualifier.as_deref().is_some_and(|q| !plain(q)) {
+        return None;
+    }
+    if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') || is_keyword_type(&name) {
+        return None;
+    }
+    Some((name, qualifier))
+}
+
+fn is_keyword_type(name: &str) -> bool {
+    matches!(
+        name,
+        "var"
+            | "dynamic"
+            | "object"
+            | "string"
+            | "bool"
+            | "byte"
+            | "sbyte"
+            | "char"
+            | "decimal"
+            | "double"
+            | "float"
+            | "int"
+            | "uint"
+            | "long"
+            | "ulong"
+            | "short"
+            | "ushort"
+            | "nint"
+            | "nuint"
+            | "void"
+    )
+}
+
+/// A `References` site on a type written at `type_node`, tagged with what the type is there for.
+fn type_site(type_node: Node, src: &str, decls: &[Decl], refs: &mut Vec<RefSite>, tag: &str) {
+    let Some((name, qualifier)) = type_parts(text(type_node, src)) else {
+        return;
+    };
+    let line = line_of(type_node.start_position().row);
+    refs.push(RefSite {
+        name,
+        qualifier: Some(crate::csharp_types::tagged(tag, qualifier.as_deref())),
+        kind: RefKind::References,
+        line,
+        scope: scope_at(decls, line),
+    });
+}
+
+/// `x.Prop` that is not called: a read or a write of a property, field or enum member. The site's
+/// qualifier is the receiver when it is a plain dotted path of names, which is all a resolver can
+/// type; any other receiver gives no site.
+fn member_read(node: Node, src: &str, decls: &[Decl], refs: &mut Vec<RefSite>) {
+    let called = node.parent().is_some_and(|parent| {
+        parent.kind() == "invocation_expression"
+            && parent
+                .child_by_field_name("function")
+                .is_some_and(|function| function.id() == node.id())
+    });
+    if called {
+        return;
+    }
+    let (Some(name_node), Some(receiver)) = (node.child_by_field_name("name"), node.child_by_field_name("expression"))
+    else {
+        return;
+    };
+    if name_node.kind() != "identifier" {
+        return;
+    }
+    let receiver = text(receiver, src).trim();
+    if receiver.is_empty() || !receiver.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+        return;
+    }
+    let line = line_of(name_node.start_position().row);
+    refs.push(RefSite {
+        name: text(name_node, src).trim().to_string(),
+        qualifier: Some(receiver.to_string()),
+        kind: RefKind::References,
+        line,
+        scope: scope_at(decls, line),
+    });
+}
+
+/// Parents in which a capitalised bare name is read or written as a value: a property or field of
+/// the enclosing type (or of a base), unless a local of that name hides it.
+const VALUE_PARENTS: &[&str] = &[
+    "assignment_expression",
+    "binary_expression",
+    "argument",
+    "return_statement",
+    "equals_value_clause",
+    "arrow_expression_clause",
+    "interpolation",
+    "parenthesized_expression",
+    "conditional_expression",
+    "prefix_unary_expression",
+    "postfix_unary_expression",
+    "await_expression",
+    "element_access_expression",
+    "conditional_access_expression",
+    "member_access_expression",
+    "if_statement",
+    "while_statement",
+    "is_pattern_expression",
+    "switch_expression",
+    "throw_expression",
+];
+
+fn bare_read(node: Node, src: &str, decls: &[Decl], refs: &mut Vec<RefSite>) {
+    let name = text(node, src).trim();
+    if !name.starts_with(|c: char| c.is_uppercase()) {
+        return;
+    }
+    let Some(parent) = node.parent() else {
+        return;
+    };
+    if !VALUE_PARENTS.contains(&parent.kind()) {
+        return;
+    }
+    match parent.kind() {
+        // `a.Name` names a member of `a`: only the receiver is a bare name.
+        "member_access_expression" | "conditional_access_expression" | "element_access_expression" => {
+            let receiver = parent.named_child(0);
+            if receiver.is_none_or(|receiver| receiver.id() != node.id()) {
+                return;
+            }
+        }
+        // `new T { Name = Name }`: the left side is a member of `T`.
+        "assignment_expression" => {
+            let left = parent
+                .child_by_field_name("left")
+                .is_some_and(|left| left.id() == node.id());
+            if left && parent.parent().is_some_and(|up| up.kind() == "initializer_expression") {
+                return;
+            }
+        }
+        _ => {}
+    }
+    let line = line_of(node.start_position().row);
+    refs.push(RefSite {
+        name: name.to_string(),
+        qualifier: None,
+        kind: RefKind::References,
+        line,
+        scope: scope_at(decls, line),
+    });
+}
+
+/// The name an invocation calls, however it is written (`F`, `x.F`, `F<T>`, `x.F<T>`), and the
+/// type argument list of the name when it has one.
+fn invoked<'t>(node: Node<'t>, src: &str) -> Option<(String, Option<Node<'t>>)> {
+    let function = node.child_by_field_name("function").or_else(|| node.named_child(0))?;
+    let named = match function.kind() {
+        "member_access_expression" => function.child_by_field_name("name")?,
+        _ => function,
+    };
+    match named.kind() {
+        "identifier" => Some((text(named, src).trim().to_string(), None)),
+        "generic_name" => {
+            let mut cursor = named.walk();
+            let args = named
+                .named_children(&mut cursor)
+                .find(|child| child.kind() == "type_argument_list");
+            Some((first_identifier(named, src)?, args))
+        }
+        _ => None,
+    }
+}
+
+fn argument_list(node: Node) -> Option<Node> {
+    node.child_by_field_name("arguments").or_else(|| {
+        let mut cursor = node.walk();
+        node.named_children(&mut cursor)
+            .find(|child| child.kind() == "argument_list")
+    })
+}
+
+/// `services.AddScoped<IX, X>()` and its kin (`AddSingleton`, `AddTransient`, `TryAdd*`, keyed
+/// ones, `AddScoped(typeof(IX), typeof(X))`): each type named is a reference of the registering
+/// method, so the interface lists the line that wires it.
+fn registration_sites(node: Node, src: &str, decls: &[Decl], refs: &mut Vec<RefSite>) {
+    let Some((name, type_args)) = invoked(node, src) else {
+        return;
+    };
+    let rest = name.strip_prefix("TryAdd").or_else(|| name.strip_prefix("Add"));
+    let registers = rest.is_some_and(|rest| {
+        let rest = rest.strip_prefix("Keyed").unwrap_or(rest);
+        let rest = rest.strip_prefix("Enumerable").unwrap_or(rest);
+        matches!(rest, "Scoped" | "Singleton" | "Transient")
+    });
+    if !registers {
+        return;
+    }
+    if let Some(list) = type_args {
+        let mut cursor = list.walk();
+        for argument in list.named_children(&mut cursor) {
+            type_site(argument, src, decls, refs, "type");
+        }
+    }
+    let Some(arguments) = argument_list(node) else {
+        return;
+    };
+    let mut cursor = arguments.walk();
+    for argument in arguments.named_children(&mut cursor) {
+        let mut inner = argument.walk();
+        let Some(of) = argument
+            .named_children(&mut inner)
+            .find(|child| child.kind() == "typeof_expression")
+        else {
+            continue;
+        };
+        if let Some(type_node) = of.child_by_field_name("type").or_else(|| of.named_child(0)) {
+            type_site(type_node, src, decls, refs, "type");
+        }
+    }
+}
+
+/// A base-list entry that says a class handles a request: `IRequestHandler<Cmd, R>`,
+/// `INotificationHandler<Evt>`, any generic interface whose name ends in `Handler`. Its first
+/// type argument is the request.
+fn handler_site(entry: Node, src: &str, decls: &[Decl], refs: &mut Vec<RefSite>) {
+    if entry.kind() != "generic_name" {
+        return;
+    }
+    let Some(name) = first_identifier(entry, src) else {
+        return;
+    };
+    if !name.ends_with("Handler") {
+        return;
+    }
+    let mut cursor = entry.walk();
+    let list = entry
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == "type_argument_list");
+    if let Some(request) = list.and_then(|list| list.named_child(0)) {
+        type_site(request, src, decls, refs, "handler");
+    }
+}
+
+/// `mediator.Send(new Cmd(..))`, `Publish(evt)`: the message the call sends, so the resolver can
+/// link the sender to the handler of its type.
+fn send_site(node: Node, src: &str, decls: &[Decl], refs: &mut Vec<RefSite>) {
+    let Some((name, _)) = invoked(node, src) else {
+        return;
+    };
+    if !matches!(name.as_str(), "Send" | "Publish" | "SendAsync" | "PublishAsync") {
+        return;
+    }
+    let Some(first) = argument_list(node).and_then(|list| list.named_child(0)) else {
+        return;
+    };
+    let value = if first.kind() == "argument" {
+        u32::try_from(first.named_child_count().saturating_sub(1)).ok().and_then(|last| first.named_child(last))
+    } else {
+        Some(first)
+    };
+    let Some(value) = value else {
+        return;
+    };
+    match value.kind() {
+        "object_creation_expression" => {
+            if let Some(type_node) = value.child_by_field_name("type") {
+                type_site(type_node, src, decls, refs, "send");
+            }
+        }
+        "identifier" => {
+            let line = line_of(value.start_position().row);
+            refs.push(RefSite {
+                name: text(value, src).trim().to_string(),
+                qualifier: Some(crate::csharp_types::tagged("sendvar", None)),
+                kind: RefKind::References,
+                line,
+                scope: scope_at(decls, line),
+            });
+        }
+        _ => {}
     }
 }
 

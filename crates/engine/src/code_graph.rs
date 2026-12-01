@@ -337,6 +337,15 @@ fn elements_of(snapshot: &Snapshot) -> Vec<Element> {
     arch_elements(snapshot, &mut Vec::new())
 }
 
+/// The files the symbols of `targets` sit in.
+fn files_of(conn: &Connection, targets: &[&Target]) -> Result<BTreeSet<String>, EngineError> {
+    let mut files = BTreeSet::new();
+    for id in targets.iter().flat_map(|target| &target.ids) {
+        files.insert(sym(conn, *id)?.path);
+    }
+    Ok(files)
+}
+
 // ---------------------------------------------------------------- impact
 
 struct Dependent {
@@ -351,7 +360,7 @@ struct Dependent {
 pub fn impact(repo: &Repo, q: &CodeQuery) -> Result<Impact, EngineError> {
     let index = open(repo)?;
     let conn = index.conn();
-    let target = resolve_target(conn, &q.target)?;
+    let target = resolve_target(repo, conn, &q.target)?;
     let graph = CodeGraph::load(conn, q.exact_only)?;
     let depth = q.depth.unwrap_or(DEFAULT_DEPTH);
 
@@ -440,6 +449,14 @@ pub fn impact(repo: &Repo, q: &CodeQuery) -> Result<Impact, EngineError> {
     } else {
         None
     };
+    let note = building_note(
+        conn,
+        &target_paths
+            .iter()
+            .map(String::as_str)
+            .chain(dependents.iter().map(|hit| hit.path.as_str()))
+            .collect::<Vec<_>>(),
+    )?;
     Ok(Impact {
         query: target.label,
         dependents,
@@ -449,7 +466,7 @@ pub fn impact(repo: &Repo, q: &CodeQuery) -> Result<Impact, EngineError> {
         truncated: omitted > 0,
         omitted,
         left_out,
-        note: building_note(conn)?,
+        note,
         gap,
     })
 }
@@ -519,8 +536,8 @@ pub fn path(repo: &Repo, q: &CodeQuery) -> Result<PathResult, EngineError> {
     };
     let index = open(repo)?;
     let conn = index.conn();
-    let a = resolve_target(conn, &q.target)?;
-    let b = resolve_target(conn, to_text)?;
+    let a = resolve_target(repo, conn, &q.target)?;
+    let b = resolve_target(repo, conn, to_text)?;
     let graph = CodeGraph::load(conn, q.exact_only)?;
 
     let attempts: [(&str, &Target, &Target, bool); 3] = [
@@ -535,9 +552,10 @@ pub fn path(repo: &Repo, q: &CodeQuery) -> Result<PathResult, EngineError> {
             break;
         }
     }
-    let note = building_note(conn)?;
     let Some((direction, steps)) = walked else {
         let gap = code_gap::of_targets(conn, &a, &b)?;
+        let files = files_of(conn, &[&a, &b])?;
+        let note = building_note(conn, &files.iter().map(String::as_str).collect::<Vec<_>>())?;
         return Ok(PathResult {
             from: a.label,
             to: b.label,
@@ -561,6 +579,7 @@ pub fn path(repo: &Repo, q: &CodeQuery) -> Result<PathResult, EngineError> {
         });
     }
     let (steps, omitted, left_out) = cut(hits, q.limit, q.budget);
+    let note = building_note(conn, &steps.iter().map(|hit| hit.path.as_str()).collect::<Vec<_>>())?;
     Ok(PathResult {
         from: a.label,
         to: b.label,
@@ -928,6 +947,7 @@ pub fn explain(repo: &Repo, q: &CodeQuery) -> Result<Explain, EngineError> {
         let files = kept.split_off(split);
         (kept, files)
     };
+    let note = building_note(conn, &paths.iter().map(String::as_str).collect::<Vec<_>>())?;
     Ok(Explain {
         target: label,
         entries,
@@ -941,7 +961,7 @@ pub fn explain(repo: &Repo, q: &CodeQuery) -> Result<Explain, EngineError> {
         truncated: omitted > 0,
         omitted,
         left_out,
-        note: building_note(conn)?,
+        note,
         folders,
         folder_edges,
         packages,

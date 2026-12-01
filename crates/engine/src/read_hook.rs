@@ -1,9 +1,10 @@
-//! Advice for a Claude Code PreToolUse hook on Read and Grep: one note naming the stone command
-//! that answers the same question from the index. It never blocks, and stone never edits the
-//! harness settings for it (ADR-22).
+//! Advice for a Claude Code PreToolUse hook on Read, Grep and Bash: one note naming the stone
+//! command that answers the same question from the index. It never blocks, and stone never edits
+//! the harness settings for it (ADR-22).
 //!
 //! A Read of an indexed file gets `code outline <file>`; a Grep for a plain name the index knows
-//! gets `code find`. Anything else, and any error, gets nothing: the hook fails open.
+//! gets `code find`, and so does a shell `grep`, `egrep`, `fgrep`, `rg` or `git grep` of one in a
+//! Bash command (or a REPL call that carries shell commands). Anything else, and any error, gets nothing: the hook fails open.
 
 use crate::code::{self, CodeQuery};
 use crate::repo::Repo;
@@ -16,8 +17,154 @@ pub fn advise(repo: &Repo, input: &serde_json::Value, program: &str) -> Option<S
     match tool {
         "Read" => read_note(repo, args.get("file_path")?.as_str()?, program),
         "Grep" => grep_note(repo, args.get("pattern")?.as_str()?, program),
+        "Bash" => shell_note(repo, args.get("command")?.as_str()?, program),
+        "REPL" => ["command", "code", "script"]
+            .iter()
+            .filter_map(|key| args.get(*key)?.as_str())
+            .find_map(|text| shell_note(repo, text, program)),
         _ => None,
     }
+}
+
+/// The `grep_note` for the first shell search in `command`, if its pattern is a plain name.
+fn shell_note(repo: &Repo, command: &str, program: &str) -> Option<String> {
+    let pattern = shell_search_pattern(command)?;
+    grep_note(repo, &pattern, program)
+}
+
+/// Options of `grep` and `rg` that take a separate value, so the value is not the pattern.
+const VALUE_OPTIONS: &[&str] = &[
+    "-A", "-B", "-C", "-m", "-g", "-t", "-T", "-d", "-D", "-j", "-M", "--glob", "--iglob", "--type", "--type-not",
+    "--max-count", "--context", "--after-context", "--before-context", "--include", "--exclude", "--exclude-dir",
+    "--max-depth", "--threads", "--max-columns", "--colors", "--color", "--sort", "--sortr", "--binary-file",
+    "--binary-files", "--directories", "--devices", "--label", "--ignore-file", "--path-separator",
+];
+
+/// The pattern argument of the first `grep`, `egrep`, `fgrep`, `rg` or `git grep` in a shell command
+/// line. `None` when there is no such search, or its pattern comes from a file (`-f`).
+fn shell_search_pattern(command: &str) -> Option<String> {
+    split_commands(command).into_iter().find_map(|words| search_pattern(&words))
+}
+
+fn search_pattern(words: &[String]) -> Option<String> {
+    let mut at = 0;
+    // Leading `VAR=value` assignments and `sudo`/`time`/`command` prefixes.
+    while let Some(word) = words.get(at) {
+        let assignment = word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+        if assignment || matches!(word.as_str(), "sudo" | "time" | "command" | "exec" | "nohup") {
+            at += 1;
+        } else {
+            break;
+        }
+    }
+    let program = words.get(at)?.rsplit('/').next()?;
+    let program = program.strip_suffix(".exe").unwrap_or(program);
+    at += 1;
+    match program {
+        "grep" | "egrep" | "fgrep" | "rg" => {}
+        "git" => {
+            // `git -C dir grep`: skip git's own options up to the subcommand.
+            while let Some(word) = words.get(at) {
+                if matches!(word.as_str(), "-C" | "-c" | "--git-dir" | "--work-tree") {
+                    at += 2;
+                } else if word.starts_with('-') {
+                    at += 1;
+                } else {
+                    break;
+                }
+            }
+            if words.get(at)? != "grep" {
+                return None;
+            }
+            at += 1;
+        }
+        _ => return None,
+    }
+    let mut rest = words.get(at..)?.iter();
+    while let Some(word) = rest.next() {
+        if word == "--" || word == "-e" || word == "--regexp" {
+            return rest.next().cloned();
+        }
+        if let Some(value) = word.strip_prefix("--regexp=") {
+            return Some(value.to_string());
+        }
+        if word == "-f" || word == "--file" || word.starts_with("--file=") {
+            return None;
+        }
+        if VALUE_OPTIONS.contains(&word.as_str()) {
+            rest.next();
+        } else if !word.starts_with('-') || word == "-" {
+            return Some(word.clone());
+        }
+    }
+    None
+}
+
+/// A shell command line as one word list per simple command: split at `|`, `&`, `;`, brackets and
+/// newlines outside quotes, with the quotes and backslashes removed from the words.
+fn split_commands(command: &str) -> Vec<Vec<String>> {
+    let mut commands = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                in_word = true;
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '"' => {
+                in_word = true;
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' => match chars.peek() {
+                            Some(&next) if matches!(next, '"' | '\\' | '$' | '`') => {
+                                word.push(next);
+                                chars.next();
+                            }
+                            _ => word.push('\\'),
+                        },
+                        _ => word.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                }
+            }
+            c if c.is_whitespace() || matches!(c, '|' | '&' | ';' | '(' | ')') => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+                if (c == '\n' || !c.is_whitespace()) && !words.is_empty() {
+                    commands.push(std::mem::take(&mut words));
+                }
+            }
+            _ => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    if !words.is_empty() {
+        commands.push(words);
+    }
+    commands
 }
 
 fn read_note(repo: &Repo, file_path: &str, program: &str) -> Option<String> {

@@ -126,6 +126,7 @@ pub(crate) struct CodeParams {
     depth: Option<usize>,
     kind: Option<String>,
     exact: Option<bool>,
+    docs: Option<bool>,
     limit: Option<usize>,
     budget: Option<usize>,
 }
@@ -154,7 +155,7 @@ pub(crate) async fn code_op(
             to: p.to,
             depth: p.depth,
             kind: p.kind,
-            docs: false,
+            docs: p.docs.unwrap_or(false),
             exact_only: p.exact.unwrap_or(false),
             limit: p.limit.unwrap_or(0),
             budget: p.budget,

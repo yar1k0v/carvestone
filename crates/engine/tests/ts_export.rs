@@ -13,7 +13,7 @@ use carvestone_engine::arch_c4::C4Source;
 use carvestone_engine::arch_graph::ArchGraph;
 use carvestone_engine::changed_files::ChangedFile;
 use carvestone_engine::check::Problem;
-use carvestone_engine::code::{CodeResult, Outline};
+use carvestone_engine::code::{CodeResult, FindResult, Outline};
 use carvestone_engine::code_domain::DomainModel;
 use carvestone_engine::code_graph::{Explain, Impact, PathResult};
 use carvestone_engine::code_native::NativeStatus;
@@ -47,6 +47,7 @@ fn ts_export() {
     GetResult::export_all(&cfg).unwrap();
     SearchResult::export_all(&cfg).unwrap();
     CodeResult::export_all(&cfg).unwrap();
+    FindResult::export_all(&cfg).unwrap();
     Outline::export_all(&cfg).unwrap();
     SymbolPage::export_all(&cfg).unwrap();
     TaskFeature::export_all(&cfg).unwrap();

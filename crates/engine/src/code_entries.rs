@@ -709,11 +709,19 @@ pub fn entries(repo: &Repo, q: &CodeQuery) -> Result<Entries, EngineError> {
         room -= group.entries.len();
     }
     groups.retain(|group| !group.entries.is_empty());
+    let note = building_note(
+        conn,
+        &groups
+            .iter()
+            .flat_map(|group| &group.entries)
+            .map(|entry| entry.target.split('#').next().unwrap_or_default())
+            .collect::<Vec<_>>(),
+    )?;
     Ok(Entries {
         groups,
         truncated: omitted > 0,
         omitted,
         left_out: tiers::left_out("entries", &dropped),
-        note: building_note(conn)?,
+        note,
     })
 }

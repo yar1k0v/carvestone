@@ -872,7 +872,13 @@ fn run_code(repo: &Repo, command: &CodeCommand, json: bool) -> anyhow::Result<St
     let q = command.query(json);
     let budget = command.budget();
     Ok(match command {
-        CodeCommand::Find { .. } => render_find(&code::find(repo, &q)?, json, budget)?,
+        CodeCommand::Find { .. } => {
+            let found = code::find(repo, &q)?;
+            // The hits are the files the answer read; the stale ones start a refresh of their repo.
+            let files: Vec<String> = found.hits.iter().map(|hit| hit.path.clone()).collect();
+            refresh_native_for(repo, &files);
+            render_find(&found, json, budget)?
+        }
         CodeCommand::Outline { full, .. } => render_outline(&code::outline(repo, &q)?, json, *full, budget)?,
         CodeCommand::Native {
             index,
@@ -887,16 +893,43 @@ fn run_code(repo: &Repo, command: &CodeCommand, json: bool) -> anyhow::Result<St
                 all: *all,
                 repo: only.clone(),
             };
-            if json {
+            let out = if json {
                 render_native(&code_native::native(repo, &query)?, true)?
             } else {
                 let tty = std::io::stderr().is_terminal();
                 let report = code_native::native_with(repo, &query, &mut |step| native_progress(&step, tty))?;
                 clear_status(tty);
                 native_summary(&report)
-            }
+            };
+            run_queued_native(repo);
+            out
         }
     })
+}
+
+/// Runs, one after another, the repos asked for while the pass that just ended ran.
+fn run_queued_native(repo: &Repo) {
+    for name in code_native::native_take_queued(repo).unwrap_or_default() {
+        let query = NativeQuery {
+            repo: Some(name.clone()),
+            ..NativeQuery::default()
+        };
+        match code_native::native(repo, &query) {
+            Ok(report) => eprintln!(
+                "native refresh of {} done: {} exact edges",
+                if name.is_empty() { "the root repo" } else { &name },
+                report.edges
+            ),
+            Err(err) => {
+                eprintln!("native refresh of {name} stopped: {err}");
+                // Another pass took over: it hands this one on when it ends.
+                if matches!(err, carvestone_engine::EngineError::Conflict(_)) {
+                    code_native::native_queue(repo, &[name]);
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// A pass as it goes: each indexer's line on stdout when it ends; what runs now on stderr, as
@@ -950,14 +983,49 @@ fn refresh_native_in_background(repo: &Repo) {
     if !code_native::native_due(repo).unwrap_or(false) {
         return;
     }
+    match spawn_native(repo, None) {
+        Ok(()) => eprintln!("exact links are refreshing in the background"),
+        Err(err) => eprintln!("could not refresh exact links in the background: {err}; run `stone code native`"),
+    }
+}
+
+/// An answer read `touched` files: when some of them are out of date for the native edges, the
+/// pass for their repo starts on its own, unless one runs already. The pass that ends runs the
+/// other repos asked for, so only one runs at a time. Silent when nothing is stale; a failure to
+/// start is only told, never an error.
+fn refresh_native_for(repo: &Repo, touched: &[String]) {
+    let Ok(stale) = code_native::native_stale_repos(repo, Some(touched)) else {
+        return;
+    };
+    let Some((first, rest)) = stale.split_first() else {
+        return;
+    };
+    if code_native::native_running(repo) {
+        code_native::native_queue(repo, &stale);
+        eprintln!("native refresh running");
+        return;
+    }
+    code_native::native_queue(repo, rest);
+    match spawn_native(repo, Some(first)) {
+        Ok(()) => eprintln!("native refresh running"),
+        Err(err) => eprintln!("could not refresh exact links in the background: {err}; run `stone code native`"),
+    }
+}
+
+/// Starts `stone code native` (for one repo folder, when given) detached, writing to
+/// `.stone/native/background.log`.
+fn spawn_native(repo: &Repo, only: Option<&str>) -> std::io::Result<()> {
     let root = &repo.store.layout.root;
-    let started = std::env::current_exe().and_then(|exe| {
-        let log = std::fs::File::create(root.join(".stone").join("native").join("background.log"))?;
+    std::env::current_exe().and_then(|exe| {
+        let dir = root.join(".stone").join("native");
+        std::fs::create_dir_all(&dir)?;
+        let log = std::fs::File::create(dir.join("background.log"))?;
         let mut cmd = std::process::Command::new(exe);
-        cmd.arg("--root")
-            .arg(root)
-            .args(["code", "native"])
-            .stdin(std::process::Stdio::null())
+        cmd.arg("--root").arg(root).args(["code", "native"]);
+        if let Some(name) = only {
+            cmd.args(["--repo", name]);
+        }
+        cmd.stdin(std::process::Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
         #[cfg(windows)]
@@ -968,12 +1036,8 @@ fn refresh_native_in_background(repo: &Repo) {
             // console instead of each opening a window (as they do under DETACHED_PROCESS).
             cmd.creation_flags(0x0800_0000 | 0x0000_0200);
         }
-        cmd.spawn()
-    });
-    match started {
-        Ok(_) => eprintln!("exact links are refreshing in the background"),
-        Err(err) => eprintln!("could not refresh exact links in the background: {err}; run `stone code native`"),
-    }
+        cmd.spawn().map(|_| ())
+    })
 }
 
 /// `stone --help --all` (or `-h --all`) prints the help with the hidden commands, for people.

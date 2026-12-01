@@ -168,7 +168,7 @@ fn every_command_answers_on_a_small_store() {
             (&["edit", "CS-1", "--check-ac", "1", "--check-ac", "2"], 0, "CS-1"),
             (&["edit", "CS-1", "--note", "x"], 0, "CS-1"),
             (&["link", "CS-1", "docs/guide"], 0, "CS-1"),
-            (&["index"], 0, ""),
+            (&["check", "--fix"], 1, "coverage"),
             (&["export", "--okf", "okf-out"], 0, ""),
             (&["task", "next"], 0, "CS-1"),
             (&["task", "check", "CS-1"], 1, "CS-1"),
@@ -178,30 +178,25 @@ fn every_command_answers_on_a_small_store() {
             (&["commit-msg"], 0, "CS-1"),
             (&["code", "find", "helper"], 0, "helper"),
             (&["code", "outline", "src/util.rs"], 0, "helper"),
-            (&["code", "uses", "helper"], 0, ""),
-            (&["code", "deps", "util"], 0, ""),
-            (&["code", "impact", "helper"], 0, ""),
-            (&["code", "path", "helper", "helper"], 0, ""),
-            (&["code", "entries"], 0, ""),
-            (&["code", "explain", "arch/util"], 0, "src/util.rs"),
+            (&["brief", "arch/util"], 0, "arch/util"),
             (&["arch", "hld"], 0, ""),
             (&["arch", "lld", "arch/api"], 0, "arch/api"),
             (&["arch", "lld", "arch/api", "--budget", "400"], 0, "arch/api"),
-            (&["scan"], 0, ""),
+            (&["arch", "scan"], 0, ""),
             (&["arch", "map"], 0, "arch/api"),
-            (&["map"], 0, ""),
-            (&["map", "--install-hook"], 0, ""),
-            (&["map", "--install-hook"], 0, ""),
+            (&["context"], 0, ""),
+            (&["context", "--tree"], 0, ""),
             (&["instructions"], 0, ""),
             (&["instructions", "plan"], 0, ""),
-            (&["rename", "docs/guide", "docs/manual"], 0, "docs/manual"),
-            (&["renumber", "stone/tasks/CS-1.md", "--dry-run"], 0, ""),
+            (&["edit", "docs/guide", "--rename", "docs/manual"], 0, "docs/manual"),
+            (&["edit", "stone/tasks/CS-1.md", "--renumber", "--dry-run"], 0, ""),
             (&["new", "task", "--title", "Spike"], 0, "CS-2"),
             (&["new", "task", "--title", "Second"], 0, "CS-3"),
             (&["delete", "CS-2"], 0, "CS-2"),
             (&["task", "remove", "CS-3"], 0, "CS-3"),
         ],
     );
+    assert!(store.0.join("stone/index.md").exists(), "check --fix wrote no index");
     assert!(store.0.join("stone/docs/manual.md").exists());
     assert!(!store.0.join("stone/tasks/CS-2.md").exists());
 
@@ -211,10 +206,9 @@ fn every_command_answers_on_a_small_store() {
     expect(
         &store,
         &[
-            (&["why", "stone/tasks/CS-1.md"], 0, ""),
+            (&["history", "stone/tasks/CS-1.md"], 0, ""),
             (&["history", "CS-1"], 0, ""),
-            (&["timeline"], 0, ""),
-            (&["precedents", "CS-1"], 0, ""),
+            (&["history"], 0, ""),
             (&["brief", "CS-1"], 0, "CS-1"),
             (&["context", "CS-1"], 0, "CS-1"),
         ],
@@ -272,7 +266,7 @@ fn wrong_input_is_refused_and_changes_nothing() {
             (&["task", "move", "CS-1", "done"], 1, ""),
             (&["delete", "docs/guide"], 1, ""),
             (&["instructions", "bogus"], 1, ""),
-            (&["why", "src/util.rs"], 1, ""),
+            (&["history", "src/util.rs"], 1, ""),
         ],
     );
     assert_eq!(store.read("stone/tasks/CS-1.md"), before);
@@ -359,9 +353,10 @@ fn a_newer_store_format_refuses_writes_and_still_reads() {
     assert_eq!(store.read("stone/tasks/CS-1.md"), before);
 }
 
-/// The `.md` files in the test bank: memories are never rewritten, so each write adds one.
+/// The `.md` files in the project's memory bank (`stone/mem`; the user bank is the test's `mem-bank`):
+/// memories are never rewritten, so each write adds one.
 fn memories(store: &Store) -> usize {
-    fs::read_dir(store.0.join("mem-bank/stone/mem"))
+    fs::read_dir(store.0.join("stone/mem"))
         .map(|dir| {
             dir.filter(|e| {
                 e.as_ref()

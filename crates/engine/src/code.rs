@@ -182,10 +182,26 @@ fn file_target(conn: &Connection, path: &str, file_id: i64) -> Result<Target, En
     })
 }
 
+/// An absolute path inside the store root (`path` or `path:line`) as the repo-relative path the index
+/// stores; any other text as given.
+fn repo_relative(repo: &Repo, text: &str) -> String {
+    let root = repo.store.layout.root.to_string_lossy().replace('\\', "/");
+    let root = root.trim_start_matches("//?/").trim_end_matches('/');
+    let given = text.trim_start_matches("//?/");
+    let inside = given.len() > root.len()
+        && given.get(..root.len()).is_some_and(|head| head.eq_ignore_ascii_case(root))
+        && given.as_bytes()[root.len()] == b'/';
+    if inside {
+        given[root.len() + 1..].to_string()
+    } else {
+        text.to_string()
+    }
+}
+
 /// A qualified name, a unique plain name, a path, or `path:line`; a bare name shared by a module and one
 /// other symbol resolves to both, and by a module and two or more others to the module alone.
-pub(crate) fn resolve_target(conn: &Connection, input: &str) -> Result<Target, EngineError> {
-    let text = input.trim().replace('\\', "/");
+pub(crate) fn resolve_target(repo: &Repo, conn: &Connection, input: &str) -> Result<Target, EngineError> {
+    let text = repo_relative(repo, &input.trim().replace('\\', "/"));
     if text.is_empty() {
         return Err(EngineError::Invalid(
             "give a symbol, a file path or path:line".to_string(),
@@ -303,13 +319,14 @@ fn tail_patterns(text: &str) -> [String; 2] {
 
 fn result(conn: &Connection, q: &CodeQuery, query: String, hits: Vec<Hit>) -> Result<CodeResult, EngineError> {
     let (hits, omitted, left_out) = cut(hits, q.limit, q.budget);
+    let note = building_note(conn, &hits.iter().map(|hit| hit.path.as_str()).collect::<Vec<_>>())?;
     Ok(CodeResult {
         query,
         hits,
         truncated: omitted > 0,
         omitted,
         left_out,
-        note: building_note(conn)?,
+        note,
         gap: None,
     })
 }
@@ -379,7 +396,7 @@ struct Found {
 fn edge_query(repo: &Repo, q: &CodeQuery, incoming: bool) -> Result<CodeResult, EngineError> {
     let index = open(repo)?;
     let conn = index.conn();
-    let target = resolve_target(conn, &q.target)?;
+    let target = resolve_target(repo, conn, &q.target)?;
     // `self_col` is the end the target sits on, `other_col` the end listed.
     let (self_col, other_col) = if incoming {
         ("dst_id", "src_id")
@@ -490,11 +507,11 @@ pub struct OutlineEntry {
     pub short: String,
     /// `private`, `protected`, `internal`, `static`, `const`, `abstract`, `override`; public is not listed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts", ts(optional))]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub modifiers: Vec<String>,
     /// A test method or test call.
     #[serde(skip_serializing_if = "is_false")]
-    #[cfg_attr(feature = "ts", ts(optional))]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub test: bool,
     pub lines: [u32; 2],
     pub depth: u32,
@@ -559,7 +576,7 @@ struct OutlineRow {
 pub fn outline(repo: &Repo, q: &CodeQuery) -> Result<Outline, EngineError> {
     let index = open(repo)?;
     let conn = index.conn();
-    let target = resolve_target(conn, &q.target)?;
+    let target = resolve_target(repo, conn, &q.target)?;
     let file_id = match target.file_id {
         Some(file_id) => file_id,
         None => {

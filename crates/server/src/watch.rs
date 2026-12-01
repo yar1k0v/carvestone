@@ -2,7 +2,9 @@
 //!
 //! Events are built from the paths of a batch, not from what the refresh changed: another
 //! process may have indexed first, and a deleted file has nothing left to compare. The watcher
-//! only refreshes the derived index; it never takes the store lock.
+//! only refreshes the derived index; it never takes the store lock. After a batch of code files
+//! it also tells `native::Auto` which repos changed, which starts their native pass once they
+//! have been quiet for a while.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -19,6 +21,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use crate::ServerError;
 use crate::events::{Bus, Change};
+use crate::native::{Auto, Native};
 
 /// Saves closer together than this are one batch.
 const QUIET: Duration = Duration::from_millis(200);
@@ -66,7 +69,7 @@ fn roots(repo: &Repo) -> Vec<PathBuf> {
     kept
 }
 
-pub(crate) fn start(repo: Repo, bus: Bus) -> Result<Watcher, ServerError> {
+pub(crate) fn start(repo: Repo, bus: Bus, native: Native) -> Result<Watcher, ServerError> {
     let (tx, rx) = mpsc::channel::<Msg>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
         // Linux reports a finished write as `Access(Close(Write))`; every other access (open,
@@ -90,16 +93,17 @@ pub(crate) fn start(repo: Repo, bus: Bus) -> Result<Watcher, ServerError> {
     if !watched.iter().any(|root| base.starts_with(root)) {
         watcher.watch(base, RecursiveMode::NonRecursive)?;
     }
+    let auto = Auto::start(repo.clone(), bus.clone(), native).map_err(ServerError::Io)?;
     std::thread::Builder::new()
         .name("stone-watch".to_string())
-        .spawn(move || debounce(&repo, &bus, &rx))
+        .spawn(move || debounce(&repo, &bus, &auto, &rx))
         .map_err(ServerError::Io)?;
     Ok(Watcher { _watcher: watcher })
 }
 
 /// Collects messages until the folder is quiet for `QUIET`, handles the batch, repeats. Ends when
 /// the watcher (the sender) is dropped.
-fn debounce(repo: &Repo, bus: &Bus, rx: &mpsc::Receiver<Msg>) {
+fn debounce(repo: &Repo, bus: &Bus, auto: &Auto, rx: &mpsc::Receiver<Msg>) {
     while let Ok(first) = rx.recv() {
         let started = Instant::now();
         let mut batch = Batch::default();
@@ -113,12 +117,12 @@ fn debounce(repo: &Repo, bus: &Bus, rx: &mpsc::Receiver<Msg>) {
                 Ok(msg) => batch.add(msg),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
-                    batch.handle(repo, bus);
+                    batch.handle(repo, bus, auto);
                     return;
                 }
             }
         }
-        batch.handle(repo, bus);
+        batch.handle(repo, bus, auto);
     }
 }
 
@@ -139,7 +143,7 @@ impl Batch {
     }
 
     /// Refreshes the index, then tells the clients what the paths of the batch were.
-    fn handle(self, repo: &Repo, bus: &Bus) {
+    fn handle(self, repo: &Repo, bus: &Bus, auto: &Auto) {
         // Item files and doc-root files both announce items; only the store's own are ones the
         // server may have just written. A doc-root file inside a code root is both an item for
         // the clients and a code file, so it goes down both paths.
@@ -169,6 +173,14 @@ impl Batch {
         if !ids.is_empty() {
             bus.publish(Change::Items(ItemsEvent { ids }));
         }
+        // The repos whose code files changed get their native pass after a quiet spell.
+        let owners = repo.repos();
+        auto.touched(
+            code.iter()
+                .filter_map(|path| owners.repo_of(path))
+                .map(|(owner, _)| owner.dir().to_string())
+                .collect::<BTreeSet<String>>(),
+        );
         code.extend(repos);
         code.sort();
         code.dedup();

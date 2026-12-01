@@ -322,6 +322,10 @@ pub fn domain(repo: &Repo, part: Option<&str>) -> Result<DomainModel, EngineErro
             fields: listed,
         });
     }
+    let note = building_note(
+        conn,
+        &entities.iter().filter_map(|entity| entity.file.as_deref()).collect::<Vec<_>>(),
+    )?;
     Ok(DomainModel {
         entities,
         relations: relations
@@ -332,7 +336,7 @@ pub fn domain(repo: &Repo, part: Option<&str>) -> Result<DomainModel, EngineErro
                 label: Some(label),
             })
             .collect(),
-        note: building_note(conn)?,
+        note,
     })
 }
 

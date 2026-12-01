@@ -30,7 +30,8 @@
 //! - `Foo.values`, `Foo.of(...)` and the like, where the type is a repo type and has no such
 //!   member, link the type (inferred);
 //! - a type written anywhere, an annotation, a type-like receiver and a bare name given to a call
-//!   are references to the declaration they name.
+//!   are references to the declaration they name; so is `a.b.c` read as a getter, setter or field,
+//!   when its receiver path leads to a repo type that has `c` (never by name alone).
 //!
 //! Dart resolves nothing across a project folder by name only. Not covered: conditional imports
 //! other than the first URI, `library` names, extension methods (found only by the name

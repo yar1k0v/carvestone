@@ -209,6 +209,9 @@ struct CodeArgs {
     /// Leave out inferred edges.
     #[serde(default)]
     exact: bool,
+    /// List the doc lines that mention the name, not just a count of doc files.
+    #[serde(default)]
+    docs: bool,
     /// Stop adding hits once their lines cost this many tokens (chars / 4).
     budget: Option<usize>,
 }
@@ -217,6 +220,7 @@ fn code_tool(repo: &Repo, args: CodeArgs) -> Result<serde_json::Value, EngineErr
     let q = CodeQuery {
         target: args.target,
         exact_only: args.exact,
+        docs: args.docs,
         budget: args.budget,
         ..CodeQuery::default()
     };

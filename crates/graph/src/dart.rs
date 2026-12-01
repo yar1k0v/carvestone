@@ -41,6 +41,9 @@
 //!   site on its last identifier, with its import prefix as qualifier; so is an annotation, a
 //!   type-like (capitalised) receiver that is not called (`Colors.red`: `Colors`), and a bare name
 //!   passed as an argument (`ref.watch(authProvider)`, `onTap: _open`).
+//! - `a.b.c` that is not called (a getter, setter or field read or written) is a `References` site
+//!   with `name` `c` and the receiver as qualifier with a leading dot, `.a.b`, as a member call
+//!   has; a receiver that is not a plain path of names gives no site.
 //!
 //! Syntax the grammar rejects keeps the file: declarations and sites outside the error nodes (and
 //! those the recovery still shaped inside them) are extracted, and one `Warning` per line with a
@@ -804,6 +807,28 @@ fn static_receiver(node: Node, src: &str, out: &mut Sink, scope: usize) {
             push_site(out, name, None, RefKind::References, object, scope);
         }
     }
+    property_read(node, src, out, scope);
+}
+
+/// `a.b.c` without a call: a read or a write of a getter, setter or field `c`, a reference with
+/// the receiver as a leading-dot qualifier (`.a.b`), which the resolver walks like a call's. Only a
+/// receiver that is a plain path of names gives a site.
+fn property_read(node: Node, src: &str, out: &mut Sink, scope: usize) {
+    let (Some(object), Some(property)) = (node.child_by_field_name("object"), node.child_by_field_name("property"))
+    else {
+        return;
+    };
+    let receiver = receiver_text(object, src).replace("?.", ".").replace("!.", ".");
+    let receiver = receiver.trim_end_matches(['!', '?']);
+    let is_name = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    if receiver.is_empty() || !receiver.split('.').all(is_name) {
+        return;
+    }
+    let name = text(property, src).trim().to_string();
+    if !is_name(&name) {
+        return;
+    }
+    push_site(out, name, Some(format!(".{receiver}")), RefKind::References, property, scope);
 }
 
 fn annotation(node: Node, src: &str, out: &mut Sink, scope: usize) {

@@ -416,11 +416,12 @@ pub(crate) fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), 
 
 /// "code index is still building (n of m files); results may be incomplete"
 /// while a pass is unfinished; else the native pass's "out of date" line when
-/// files changed since it ran; else `None`. Code queries print it.
-pub fn building_note(conn: &Connection) -> Result<Option<String>, EngineError> {
+/// a file the answer used (`used`, root-relative paths) changed since it ran; else `None`.
+/// Code queries print it.
+pub fn building_note(conn: &Connection, used: &[&str]) -> Result<Option<String>, EngineError> {
     match still_building_note(conn)? {
         Some(note) => Ok(Some(note)),
-        None => crate::code_native::stale_note(conn),
+        None => crate::code_native::stale_note(conn, used),
     }
 }
 

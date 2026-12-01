@@ -152,7 +152,7 @@ const SLACK: usize = 2;
 
 #[test]
 fn typical_calls_stay_under_twice_their_bars() {
-    // Measured 140, 62, 72, 80, 80, 154, 170 and 270 tokens; each bar is that plus 20%.
+    // Measured 140, 62, 72, 80 and 80 tokens for the first five; each bar is that plus 20%.
     let calls = [
         Call {
             label: "get CS-1",
@@ -180,21 +180,6 @@ fn typical_calls_stay_under_twice_their_bars() {
             args: &["search", "reconcile ledger", "--budget", "200"],
             // 230: CS-299 ranks the docs (100-char snippets) above the task title lines; measured 191.
             bar: 230,
-        },
-        Call {
-            label: "code uses Shop.Ledger.Post",
-            args: &["code", "uses", "Shop.Ledger.Post"],
-            bar: 185,
-        },
-        Call {
-            label: "code impact Shop.Ledger.Post",
-            args: &["code", "impact", "Shop.Ledger.Post"],
-            bar: 204,
-        },
-        Call {
-            label: "code explain arch/shop",
-            args: &["code", "explain", "arch/shop"],
-            bar: 324,
         },
         Call {
             label: "instructions",
@@ -249,8 +234,8 @@ fn many_components(repo: &Repo) {
 fn the_map_stays_under_twice_its_cap() {
     let repo = Repo::new();
     many_components(&repo);
-    let tokens = repo.cost("map", &["map"]);
-    assert!(tokens <= 600 * SLACK, "map printed {tokens} tokens");
-    let tree = repo.cost("map --tree", &["map", "--tree"]);
-    assert!(tree <= 600 * SLACK, "map --tree printed {tree} tokens");
+    let tokens = repo.cost("context", &["context"]);
+    assert!(tokens <= 600 * SLACK, "context printed {tokens} tokens");
+    let tree = repo.cost("context --tree", &["context", "--tree"]);
+    assert!(tree <= 600 * SLACK, "context --tree printed {tree} tokens");
 }

@@ -11,6 +11,7 @@ use crate::IndexError;
 pub(crate) fn create(conn: &Connection, version: i64) -> Result<(), IndexError> {
     conn.execute_batch(SQL)?;
     crate::schema_git::create(conn)?;
+    conn.execute_batch(GRAPH_SQL)?;
     conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', ?1)", [version])?;
     conn.execute(
         "INSERT INTO meta(key, value) VALUES ('schema_hash', ?1)",
@@ -53,7 +54,7 @@ pub(crate) fn matches(conn: &Connection, version: i64) -> bool {
 /// file written by another build, with or without a version bump.
 fn shape_hash() -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in SQL.bytes().chain(crate::schema_git::SQL.bytes()) {
+    for byte in SQL.bytes().chain(crate::schema_git::SQL.bytes()).chain(GRAPH_SQL.bytes()) {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -394,3 +395,61 @@ CREATE INDEX modules_file ON modules(file_id);
 CREATE INDEX modules_project ON modules(project);
 "#
 );
+
+/// The one typed graph: `nodes` and `rels` are views over the tables above and the git cache,
+/// so they hold no rows of their own and need no migration. Ids are text and carry their kind
+/// as a prefix, so a relation can join any two kinds: `file:<id>`, `symbol:<id>`,
+/// `item:<item id>` (a task, decision, plan, component, doc ...), `item:<item id>#<anchor>` (a
+/// section) and `commit:<repo>@<sha>`. A symbol's own kind (method, class ...) stays in
+/// `symbols`; here it is `symbol`. Memory is not part of the graph. `rels.source` says who
+/// wrote the relation: `native` (a language server's index), `tree-sitter` (resolved),
+/// `inferred` (a guess or a bucket member), `link` (item links) or `git`. `rels` keeps no line
+/// or weight; a reader that needs them reads `edge_ends`. Created after the git cache tables.
+const GRAPH_SQL: &str = r#"
+CREATE VIEW nodes AS
+    SELECT 'file:' || id AS id, 'file' AS kind, path AS name, path, NULL AS line_start, NULL AS line_end
+    FROM files
+    UNION ALL
+    SELECT 'symbol:' || s.id, 'symbol', s.name, f.path, s.line_start, s.line_end
+    FROM symbols s JOIN files f ON f.id = s.file_id
+    UNION ALL
+    SELECT 'item:' || s.item_id || CASE WHEN s.anchor = '' THEN '' ELSE '#' || s.anchor END,
+           CASE WHEN s.anchor = '' THEN s.kind ELSE 'section' END,
+           s.title, f.path, s.line_start, s.line_end
+    FROM sections s JOIN files f ON f.id = s.file_id WHERE s.kind <> 'memory'
+    UNION ALL
+    SELECT 'commit:' || repo || '@' || sha, 'commit', subject, NULL, NULL, NULL
+    FROM commits;
+
+-- Files changed together: one row per pair of files (`path_a` < `path_b`) with the number of
+-- commits that touched both. A commit that touches more than 30 files (a bulk rename, a
+-- format run) pairs nothing.
+CREATE VIEW co_changed AS
+    SELECT a.path AS path_a, b.path AS path_b, count(DISTINCT a.repo || '@' || a.sha) AS n
+    FROM commit_files a
+    JOIN (SELECT repo, sha FROM commit_files GROUP BY repo, sha HAVING count(*) <= 30) small
+      ON small.repo = a.repo AND small.sha = a.sha
+    JOIN commit_files b ON b.repo = a.repo AND b.sha = a.sha AND b.path > a.path
+    GROUP BY a.path, b.path;
+
+CREATE VIEW rels AS
+    SELECT 'symbol:' || src_id AS from_id, 'symbol:' || dst_id AS to_id, kind,
+           CASE WHEN native = 1 THEN 'native' WHEN exact = 1 THEN 'tree-sitter' ELSE 'inferred' END AS source
+    FROM edge_ends WHERE dst_id IS NOT NULL
+    UNION ALL
+    SELECT 'item:' || src_item || CASE WHEN src_anchor = '' THEN '' ELSE '#' || src_anchor END,
+           'item:' || dst_item || CASE WHEN coalesce(dst_anchor, '') = '' THEN '' ELSE '#' || dst_anchor END,
+           kind, 'link'
+    FROM links
+    WHERE src_item NOT IN (SELECT item_id FROM sections WHERE kind = 'memory')
+      AND dst_item NOT IN (SELECT item_id FROM sections WHERE kind = 'memory')
+    UNION ALL
+    SELECT 'commit:' || c.repo || '@' || c.sha, 'file:' || f.id, 'touched', 'git'
+    FROM commit_files c JOIN files f ON f.path = c.path
+    UNION ALL
+    SELECT 'file:' || fa.id, 'file:' || fb.id, 'co_changed', 'git'
+    FROM co_changed r JOIN files fa ON fa.path = r.path_a JOIN files fb ON fb.path = r.path_b
+    UNION ALL
+    SELECT 'file:' || fb.id, 'file:' || fa.id, 'co_changed', 'git'
+    FROM co_changed r JOIN files fa ON fa.path = r.path_a JOIN files fb ON fb.path = r.path_b;
+"#;

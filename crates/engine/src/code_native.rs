@@ -642,8 +642,7 @@ pub fn native_with(
         }
         std::fs::create_dir_all(&scratch)
             .map_err(|err| EngineError::Invalid(format!("cannot write .stone/native: {err}")))?;
-        let _ = std::fs::write(scratch.join(RUNNING), std::process::id().to_string());
-        let _running = Running(scratch.join(RUNNING));
+        let _running = Running::take(&scratch, &Mark::new(&repos, q.repo.as_deref()))?;
         let kept = read_kept(&scratch);
         let files = code_files(conn)?;
         let changed = changed_files(conn)?;
@@ -1499,11 +1498,77 @@ fn store(
 /// The list of kept indexes, in `.stone/native`.
 const KEPT: &str = "kept.json";
 
-/// Present in `.stone/native` while a pass runs its indexers.
+/// The lock file of the one pass that runs at a time. It is created in `.stone/native` by the
+/// pass that takes it and goes when that pass ends, however it ends.
 const RUNNING: &str = "running";
 
-/// Marks a pass as running; the mark goes when the pass ends, however it ends.
+/// The repos asked for while a pass ran, as a JSON list of folder names; the caller that ends a
+/// pass runs them next.
+const QUEUED: &str = "queued";
+
+/// What the lock file says about its pass: the part of the product it works on, so an answer can
+/// tell whether a stale file is being refreshed.
+#[derive(Debug, Serialize, Deserialize)]
+struct Mark {
+    pid: u32,
+    /// The repo folder the pass is limited to; `None` for every directory that changed.
+    repo: Option<String>,
+    /// Every repo folder of the product, to tell a nested repo's files from the repo around it.
+    repos: Vec<String>,
+}
+
+impl Mark {
+    fn new(repos: &Repos, only: Option<&str>) -> Mark {
+        Mark {
+            pid: std::process::id(),
+            repo: only.map(str::to_string),
+            repos: repos.all().iter().map(|one| one.dir().to_string()).collect(),
+        }
+    }
+
+    /// Whether the pass refreshes `path` (root-relative).
+    fn covers(&self, path: &str) -> bool {
+        match &self.repo {
+            None => true,
+            Some(name) => {
+                contains(name, path)
+                    && !self
+                        .repos
+                        .iter()
+                        .any(|other| other.len() > name.len() && contains(other, path))
+            }
+        }
+    }
+}
+
+/// Holds the lock of a pass; the lock goes when this is dropped.
 struct Running(PathBuf);
+
+impl Running {
+    /// Takes the lock in `dir`, or says a pass runs already. A lock older than four timeouts is
+    /// from a pass that died and is taken over.
+    fn take(dir: &Path, mark: &Mark) -> Result<Running, EngineError> {
+        let file = dir.join(RUNNING);
+        for _ in 0..2 {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
+                Ok(mut handle) => {
+                    let _ = handle.write_all(&serde_json::to_vec(mark).unwrap_or_default());
+                    return Ok(Running(file));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if running_mark(dir).is_some() {
+                        break;
+                    }
+                    let _ = std::fs::remove_file(&file);
+                }
+                Err(err) => return Err(EngineError::Invalid(format!("cannot write .stone/native: {err}"))),
+            }
+        }
+        Err(EngineError::Conflict(
+            "a native pass is already running; one runs at a time, so wait for it to end".to_string(),
+        ))
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -1511,24 +1576,93 @@ impl Drop for Running {
     }
 }
 
-/// Whether a pass in the background would bring the native edges up to date: one ran before,
-/// files of its languages changed since, and none runs now. A mark older than four timeouts is
-/// from a pass that died.
-pub fn native_due(repo: &Repo) -> Result<bool, EngineError> {
-    let dir = repo.store.layout.root.join(".stone").join("native");
-    if !dir.join(KEPT).exists() {
-        return Ok(false);
+/// The mark of the pass that runs in `dir` now; `None` when none does.
+fn running_mark(dir: &Path) -> Option<Mark> {
+    let file = dir.join(RUNNING);
+    let age = std::fs::metadata(&file).ok()?.modified().ok()?.elapsed().ok()?;
+    if age >= DEFAULT_TIMEOUT * 4 {
+        return None;
     }
-    let running = std::fs::metadata(dir.join(RUNNING))
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|at| at.elapsed().ok())
-        .is_some_and(|age| age < DEFAULT_TIMEOUT * 4);
-    if running {
-        return Ok(false);
+    // A lock whose text is not written yet or not readable still counts: the pass covers all.
+    Some(
+        std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Mark {
+                pid: 0,
+                repo: None,
+                repos: Vec::new(),
+            }),
+    )
+}
+
+fn native_dir(repo: &Repo) -> PathBuf {
+    repo.store.layout.root.join(".stone").join("native")
+}
+
+/// Whether a native pass runs for this product now.
+pub fn native_running(repo: &Repo) -> bool {
+    running_mark(&native_dir(repo)).is_some()
+}
+
+/// Whether a pass in the background would bring the native edges up to date: one ran before,
+/// files of its languages changed since, and none runs now.
+pub fn native_due(repo: &Repo) -> Result<bool, EngineError> {
+    Ok(!native_running(repo) && !native_stale_repos(repo, None)?.is_empty())
+}
+
+/// The repo folders (`""` is the root repo) that hold files whose native edges are out of date.
+/// With `touched` (root-relative files or folders), only the stale files in them count. Empty
+/// when no pass ever ran: the owner has not asked for exact links. A running pass is not looked
+/// at; see [`native_running`].
+pub fn native_stale_repos(repo: &Repo, touched: Option<&[String]>) -> Result<Vec<String>, EngineError> {
+    if !native_dir(repo).join(KEPT).exists() {
+        return Ok(Vec::new());
     }
     let index = open(repo)?;
-    Ok(stale_note(index.conn())?.is_some())
+    let repos = repo.repos();
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for (path, _) in stale_files(index.conn())? {
+        if touched.is_some_and(|list| !list.iter().any(|one| path == *one || contains(one, &path))) {
+            continue;
+        }
+        names.insert(owner_of(&repos, &path).unwrap_or_default().to_string());
+    }
+    Ok(names.into_iter().collect())
+}
+
+fn read_queued(dir: &Path) -> BTreeSet<String> {
+    std::fs::read(dir.join(QUEUED))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+/// Asks for a pass of each repo in `names` after the one that runs now; a repo asked for twice
+/// is queued once. Whoever ends a pass calls [`native_take_queued`].
+pub fn native_queue(repo: &Repo, names: &[String]) {
+    let dir = native_dir(repo);
+    let mut queued = read_queued(&dir);
+    queued.extend(names.iter().cloned());
+    let list: Vec<&String> = queued.iter().collect();
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::write(dir.join(QUEUED), serde_json::to_vec(&list).unwrap_or_default());
+    }
+}
+
+/// Empties the queue and returns the repos in it that still have stale files: the pass that
+/// just ended may have refreshed them.
+pub fn native_take_queued(repo: &Repo) -> Result<Vec<String>, EngineError> {
+    let dir = native_dir(repo);
+    let queued = read_queued(&dir);
+    let _ = std::fs::remove_file(dir.join(QUEUED));
+    if queued.is_empty() {
+        return Ok(Vec::new());
+    }
+    let stale = native_stale_repos(repo, None)?;
+    Ok(queued.into_iter().filter(|name| stale.contains(name)).collect())
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -1728,30 +1862,60 @@ pub(crate) fn restore(repo: &Repo, conn: &Connection) -> Result<(), EngineError>
 
 // ---------------------------------------------------------------- staleness
 
-/// "native edges are out of date for 3 files (core, graph); run `stone code native`"
-/// when a run covered a language and files of it were added or replaced since.
-pub(crate) fn stale_note(conn: &Connection) -> Result<Option<String>, EngineError> {
+/// The files, and the project each is in, that a run covered by language and directory and that
+/// were added or replaced since.
+fn stale_files(conn: &Connection) -> Result<Vec<(String, String)>, EngineError> {
     let runs: Vec<(String, String)> = {
         let mut stmt = conn.prepare("SELECT base, langs FROM native_runs")?;
         stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?
     };
-    let mut projects: BTreeMap<String, usize> = BTreeMap::new();
+    let mut stale: Vec<(String, String)> = Vec::new();
     for (base, langs) in runs {
         let mut stmt = conn.prepare_cached(
-            "SELECT ifnull((SELECT s.project FROM symbols s WHERE s.file_id = f.id AND s.project IS NOT NULL LIMIT 1), f.lang) \
+            "SELECT f.path, ifnull((SELECT s.project FROM symbols s WHERE s.file_id = f.id AND s.project IS NOT NULL LIMIT 1), f.lang) \
              FROM files f \
              WHERE f.lang IS NOT NULL AND f.lang <> 'project' \
                AND instr(',' || ?1 || ',', ',' || f.lang || ',') > 0 \
                AND (?2 = '' OR substr(f.path, 1, length(?2) + 1) = ?2 || '/') \
                AND NOT EXISTS (SELECT 1 FROM native_files n WHERE n.file_id = f.id)",
         )?;
-        for name in stmt.query_map(params![langs, base], |row| row.get::<_, String>(0))? {
-            *projects.entry(name?).or_default() += 1;
+        for found in stmt.query_map(params![langs, base], |row| Ok((row.get(0)?, row.get(1)?)))? {
+            stale.push(found?);
         }
     }
-    if projects.is_empty() {
+    Ok(stale)
+}
+
+/// The mark of the pass that runs in the product `conn`'s database belongs to, if any.
+fn running_beside(conn: &Connection) -> Option<Mark> {
+    running_mark(&Path::new(conn.path()?).parent()?.join("native"))
+}
+
+/// "native edges are out of date for 3 files (core, graph); run `stone code native`"
+/// when a run covered a language and files of it that the answer used (`used`, root-relative
+/// paths) were added or replaced since; "native refresh running" instead while a pass is on its
+/// way to refresh all of them. A stale file the answer did not use says nothing.
+pub(crate) fn stale_note(conn: &Connection, used: &[&str]) -> Result<Option<String>, EngineError> {
+    if used.is_empty() {
         return Ok(None);
+    }
+    let mut stale = stale_files(conn)?;
+    stale.retain(|(path, _)| used.contains(&path.as_str()));
+    if stale.is_empty() {
+        return Ok(None);
+    }
+    if let Some(mark) = running_beside(conn) {
+        stale.retain(|(path, _)| !mark.covers(path));
+        if stale.is_empty() {
+            return Ok(Some(
+                "native refresh running; exact links come back when it ends".to_string(),
+            ));
+        }
+    }
+    let mut projects: BTreeMap<String, usize> = BTreeMap::new();
+    for (_, name) in stale {
+        *projects.entry(name).or_default() += 1;
     }
     let files: usize = projects.values().sum();
     let mut names: Vec<&str> = projects.keys().map(String::as_str).take(3).collect();

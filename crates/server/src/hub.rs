@@ -109,7 +109,7 @@ impl Hub {
         );
         let watcher = if self.watch {
             Some(
-                crate::watch::start(state.repo.clone(), state.bus.clone())
+                crate::watch::start(state.repo.clone(), state.bus.clone(), state.native.clone())
                     .map_err(|e| ApiError::internal(e.to_string()))?,
             )
         } else {

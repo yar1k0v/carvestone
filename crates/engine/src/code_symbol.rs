@@ -2,7 +2,7 @@
 //! source text, its members, and what uses it and what it uses, each link naming the members it
 //! goes through. Links between a symbol's own members are left out.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::Serialize;
 
@@ -183,7 +183,7 @@ impl Rows {
 pub fn symbol(repo: &Repo, q: &CodeQuery) -> Result<SymbolPage, EngineError> {
     let index = open(repo)?;
     let conn = index.conn();
-    let target = resolve_target(conn, &q.target)?;
+    let target = resolve_target(repo, conn, &q.target)?;
     let map = code_map(repo, conn)?;
     let Some(first) = target.ids.iter().find_map(|id| map.syms.get(id)) else {
         return Err(EngineError::Invalid(format!(
@@ -236,6 +236,12 @@ pub fn symbol(repo: &Repo, q: &CodeQuery) -> Result<SymbolPage, EngineError> {
     }
     members.sort_by(|a, b| (a.lines, &a.id).cmp(&(b.lines, &b.id)));
 
+    // The files whose native edges the page reads: the symbol's own and those at the far end of its links.
+    let mut files: BTreeSet<&str> = own.iter().filter_map(|(id, _)| map.syms.get(id)).map(|s| map.path(s)).collect();
+    let used_by = used_by.sorted();
+    let uses = uses.sorted();
+    files.extend(used_by.iter().chain(&uses).map(|edge| edge.hit.path.as_str()));
+    let note = building_note(conn, &files.into_iter().collect::<Vec<_>>())?;
     Ok(SymbolPage {
         id: first.qname.clone(),
         name: first.name.clone(),
@@ -245,8 +251,8 @@ pub fn symbol(repo: &Repo, q: &CodeQuery) -> Result<SymbolPage, EngineError> {
         source: source_of(repo, &map, first),
         source_private: is_private(&map, first),
         members,
-        used_by: used_by.sorted(),
-        uses: uses.sorted(),
-        note: building_note(conn)?,
+        used_by,
+        uses,
+        note,
     })
 }
