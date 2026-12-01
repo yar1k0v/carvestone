@@ -488,8 +488,15 @@ fn self_install_and_vendor_switch_modes() {
     assert!(driver().contains("home/bin/"), "{}", driver());
 
     run(&["self", "vendor"]);
-    assert!(store.0.join(&exe).is_file());
-    assert!(store.read(".gitignore").lines().any(|l| l == format!("/{exe}")));
+    // `stone` is the store folder's name, so off Windows the copy sits in `.stone/`.
+    let (copy, ignored) = if cfg!(windows) {
+        (store.0.join(&exe), format!("/{exe}"))
+    } else {
+        (store.0.join(".stone").join(&exe), "/.stone/".to_string())
+    };
+    assert!(copy.is_file());
+    assert!(store.0.join("stone").is_dir());
+    assert!(store.read(".gitignore").lines().any(|l| l == ignored));
     let vendored = driver();
     assert!(
         vendored.contains(&format!("/{exe}\"")) && !vendored.contains("home/bin"),

@@ -30,6 +30,17 @@ pub fn exe_name() -> String {
     format!("stone{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// Where the copy inside a repo sits: `<root>/stone.exe` on Windows. Elsewhere the binary is named
+/// `stone`, which is the store folder's name, so the copy sits in `<root>/.stone/`.
+pub fn vendored_path(root: &Path) -> PathBuf {
+    let name = exe_name();
+    if root.join(&name).is_dir() || name == "stone" {
+        root.join(".stone").join(name)
+    } else {
+        root.join(name)
+    }
+}
+
 /// A path as people read it: absolute when it can be, with `/` separators.
 pub fn slashes(path: &Path) -> String {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -100,6 +111,12 @@ pub fn place_copy(exe: &Path, dir: &Path) -> Result<Placed, EngineError> {
     fs::create_dir_all(dir).map_err(|err| io_error(dir, &err))?;
     let name = exe_name();
     let target = dir.join(&name);
+    if target.is_dir() {
+        return Err(EngineError::Invalid(format!(
+            "{} is a folder; stone cannot be copied over it",
+            target.display()
+        )));
+    }
     if same_file(&target, exe) {
         return Ok(Placed {
             target,
@@ -245,16 +262,22 @@ impl Repo {
         Ok(rows)
     }
 
-    /// Copies `exe` into the store root and keeps the copy out of git. Returns the copy and the
+    /// Copies `exe` to `vendored_path` and keeps the copy out of git. Returns the copy and the
     /// `.gitignore` lines added; the caller re-points with `repoint(target, true)`.
     pub fn vendor(&self, exe: &Path) -> Result<(Placed, Vec<String>), EngineError> {
         let root = &self.store.layout.root;
         let name = exe_name();
-        let lines = [format!("/{name}"), format!("/{name}.old-*"), format!("/{name}.new-*")];
+        let target = vendored_path(root);
+        let dir = target.parent().unwrap_or(root);
+        let lines = if dir == root.as_path() {
+            vec![format!("/{name}"), format!("/{name}.old-*"), format!("/{name}.new-*")]
+        } else {
+            vec!["/.stone/".to_string()]
+        };
         let wanted: Vec<&str> = lines.iter().map(String::as_str).collect();
         // Ignored before the copy lands, so the copy never shows as a new file.
         let added = append_lines(&root.join(".gitignore"), &wanted)?;
-        let placed = place_copy(exe, root)?;
+        let placed = place_copy(exe, dir)?;
         Ok((placed, added))
     }
 }
@@ -281,7 +304,7 @@ pub struct Where {
 /// The stone on PATH, the copy in `root` and the running one (`exe`, at `version`). Writes nothing.
 pub fn where_report(root: Option<&Path>, exe: &Path, version: &str, path_var: Option<&OsString>) -> Where {
     let on_path = path_var.and_then(|p| find_program("stone", p));
-    let vendored = root.map(|r| r.join(exe_name())).filter(|p| p.is_file());
+    let vendored = root.map(vendored_path).filter(|p| p.is_file());
     let current_is = if on_path.as_deref().is_some_and(|p| same_file(p, exe)) {
         "on PATH"
     } else if vendored.as_deref().is_some_and(|p| same_file(p, exe)) {
