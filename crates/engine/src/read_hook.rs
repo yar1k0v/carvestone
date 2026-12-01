@@ -21,7 +21,10 @@ pub fn advise(repo: &Repo, input: &serde_json::Value, program: &str) -> Option<S
         "REPL" => ["command", "code", "script"]
             .iter()
             .filter_map(|key| args.get(*key)?.as_str())
-            .find_map(|text| shell_note(repo, text, program)),
+            .find_map(|text| {
+                shell_note(repo, text, program)
+                    .or_else(|| script_commands(text).iter().find_map(|cmd| shell_note(repo, cmd, program)))
+            }),
         _ => None,
     }
 }
@@ -243,4 +246,51 @@ fn is_absolute(path: &str) -> bool {
     let bytes = path.as_bytes();
     path.starts_with('/')
         || (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/')
+}
+
+
+/// The shell commands inside a REPL script: the text of each `$\`...\`` template literal, with
+/// every `${...}` value replaced by a word that no index knows, so only literal patterns match.
+fn script_commands(code: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = code;
+    while let Some(start) = rest.find("$`") {
+        let body = &rest[start + 2..];
+        let mut text = String::new();
+        let mut chars = body.char_indices().peekable();
+        let mut end = body.len();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '\\' => {
+                    if let Some((_, next)) = chars.next() {
+                        text.push(next);
+                    }
+                }
+                '`' => {
+                    end = i + 1;
+                    break;
+                }
+                '$' if matches!(chars.peek(), Some((_, '{'))) => {
+                    let mut depth = 0;
+                    for (_, inner) in chars.by_ref() {
+                        match inner {
+                            '{' => depth += 1,
+                            '}' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    text.push_str("\u{1}value");
+                }
+                _ => text.push(c),
+            }
+        }
+        out.push(text);
+        rest = &body[end.min(body.len())..];
+    }
+    out
 }
