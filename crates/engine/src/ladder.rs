@@ -1,7 +1,7 @@
 //! The ladder: the chain of items above a task, from the business down to the work, and the short
 //! purpose text of each rung.
 //!
-//! `stone brief` prints it for a task now; `stone context` (CS-296) and `stone map --tree` (CS-297)
+//! `stone brief` prints it for a task now; `stone context` (CS-296) and `stone context --tree` (CS-297)
 //! reuse [`up`], [`purpose`] and [`lines`]. Rungs run top first: business, product, feature, spec,
 //! decision, arch, work, code. [`up`] collects business, product, feature, spec and work rungs only;
 //! decisions, architecture items and code are for the callers that ask for them.

@@ -1,0 +1,804 @@
+//! `stone code find`: every textual occurrence of a name or of words, labelled and grouped.
+//!
+//! A text scan over the files of the code roots finds the lines (whole words, names split into
+//! parts: `fleet snapshot` finds `FleetSnapshot`, `fleetSnapshot` and `fleet_snapshot`). The index
+//! labels each line: a declaration from `symbols`, a call or another reference from `refs`, a
+//! string or a comment from the grammar at the match, a test from the enclosing test method, a doc
+//! for prose files. The match is by text, so a `call` is a call of something with this name, not
+//! proven to be this symbol.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+use carvestone_graph::{Lang, LiteralKind, LiteralSpan, lang_of, literal_spans};
+use rayon::prelude::*;
+use rusqlite::{Connection, params};
+use serde::Serialize;
+
+use crate::code::{CodeQuery, effective_limit, escape_glob, escape_like};
+use crate::code_index::{list_files, still_building_note};
+use crate::repo::{EngineError, Repo};
+use crate::tiers;
+
+/// Symbol rows read for the definitions before the limit.
+const DEFINITION_ROWS: i64 = 5000;
+/// Files larger than this are not text a person wrote.
+const MAX_FILE_BYTES: u64 = 2_000_000;
+/// Doc lines listed without `--docs`; more than this collapses to a count of doc files.
+pub(crate) const DOC_LINES_SHOWN: usize = 5;
+/// Characters of a snippet kept.
+const SNIPPET_CHARS: usize = 160;
+
+/// What `call` means, printed with the calls.
+pub(crate) const CALL_CAVEAT: &str = "call means a call of something with this name, not proven to be this symbol";
+
+/// The labels, in print order.
+pub(crate) const LABELS: [&str; 7] = ["definition", "call", "reference", "test", "string", "comment", "doc"];
+
+/// One labelled line of the answer.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Occurrence {
+    /// definition, call, reference, test, string, comment or doc.
+    pub label: String,
+    pub path: String,
+    /// The line of the match; the declaration's lines for a definition.
+    pub lines: [u32; 2],
+    /// The symbol kind of a definition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub kind: Option<String>,
+    /// The symbol the line sits in, short: `StatsEndpoints.GetFleetSnapshot`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub symbol: Option<String>,
+    /// The signature of a definition, else the trimmed line.
+    pub text: String,
+}
+
+impl Occurrence {
+    /// The line as printed when it is counted as left out.
+    pub fn line(&self) -> String {
+        format!("{} {}:{}  {}", self.label, self.path, self.lines[0], self.text)
+    }
+
+    pub fn cost(&self) -> usize {
+        tiers::tokens(&self.line())
+    }
+}
+
+/// How many lines each label has, before any limit. A label with none is left out of the JSON.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FindCounts {
+    #[serde(skip_serializing_if = "is_zero")]
+    pub definitions: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub calls: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub references: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tests: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub strings: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub comments: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub docs: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl FindCounts {
+    fn add(&mut self, label: &str) {
+        match label {
+            "definition" => self.definitions += 1,
+            "call" => self.calls += 1,
+            "reference" => self.references += 1,
+            "test" => self.tests += 1,
+            "string" => self.strings += 1,
+            "comment" => self.comments += 1,
+            _ => self.docs += 1,
+        }
+    }
+
+    /// `(singular, plural, count)` per label, in print order.
+    pub fn rows(&self) -> [(&'static str, &'static str, u32); 7] {
+        [
+            ("definition", "definitions", self.definitions),
+            ("call", "calls", self.calls),
+            ("reference", "references", self.references),
+            ("test", "tests", self.tests),
+            ("string", "strings", self.strings),
+            ("comment", "comments", self.comments),
+            ("doc", "docs", self.docs),
+        ]
+    }
+}
+
+/// A doc file the answer folded into a count; `--docs` lists its lines.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DocFile {
+    pub path: String,
+    pub lines: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FindResult {
+    pub query: String,
+    pub counts: FindCounts,
+    /// Definitions first, then calls, references, tests, strings, comments and docs; each label
+    /// is in path and line order.
+    pub hits: Vec<Occurrence>,
+    /// The limit or the budget cut hits off.
+    pub truncated: bool,
+    /// How many hits the limit or the budget left out.
+    #[serde(skip_serializing_if = "is_zero_usize")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+    pub omitted: usize,
+    /// The size of what the limit or the budget left out, as one line per dropped row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub left_out: Option<tiers::LeftOut>,
+    /// Set when the doc lines were folded: the doc files that hold them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub collapsed_docs: Vec<DocFile>,
+    /// What a `call` is, set when calls are listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub caveat: Option<String>,
+    /// "code index is still building ..." while the fill is unfinished.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub note: Option<String>,
+}
+
+fn is_zero_usize(n: &usize) -> bool {
+    *n == 0
+}
+
+// ---------------------------------------------------------------- words
+
+/// One piece of an identifier: `Fleet`, `Snapshot` in `FleetSnapshot`.
+struct Part {
+    text: String,
+    start: usize,
+    end: usize,
+    token: usize,
+}
+
+/// What is searched: the parts of the name or words, lowercase.
+pub(crate) struct Words {
+    parts: Vec<String>,
+    /// One identifier: a match must be the whole identifier. Words match inside longer names.
+    whole: bool,
+}
+
+impl Words {
+    /// `None` when the text has no letters or digits.
+    pub(crate) fn new(text: &str) -> Option<Words> {
+        let parts: Vec<String> = line_parts(text).into_iter().map(|part| part.text).collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let tokens = line_parts(text).last().map_or(0, |part| part.token + 1);
+        Some(Words {
+            parts,
+            whole: tokens == 1,
+        })
+    }
+
+    /// The longest part, for a cheap check that a text can hold a match at all.
+    fn longest(&self) -> &str {
+        self.parts.iter().max_by_key(|part| part.len()).map_or("", String::as_str)
+    }
+
+    /// Byte offsets where a match starts in `text`.
+    pub(crate) fn find_in(&self, text: &str) -> Vec<usize> {
+        let parts = line_parts(text);
+        let n = self.parts.len();
+        let mut found = Vec::new();
+        if parts.len() < n {
+            return found;
+        }
+        for i in 0..=parts.len() - n {
+            let window = &parts[i..i + n];
+            if window.iter().zip(&self.parts).any(|(part, want)| part.text != *want) {
+                continue;
+            }
+            if self.whole {
+                let token = window[0].token;
+                let first = i == 0 || parts[i - 1].token != token;
+                let last = i + n == parts.len() || parts[i + n].token != token;
+                if !first || !last {
+                    continue;
+                }
+            } else if window.windows(2).any(|pair| {
+                pair[0].token != pair[1].token && !text[pair[0].end..pair[1].start].chars().all(is_word_gap)
+            }) {
+                continue;
+            }
+            found.push(window[0].start);
+        }
+        found
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        !self.find_in(text).is_empty()
+    }
+
+    /// True when the whole of `text` is these words and nothing else: the name itself.
+    fn equals(&self, text: &str) -> bool {
+        let parts = line_parts(text);
+        parts.len() == self.parts.len() && parts.iter().zip(&self.parts).all(|(part, want)| part.text == *want)
+    }
+}
+
+/// The characters that may sit between two words of a phrase: `fleet snapshot`, `fleet-snapshot`.
+fn is_word_gap(c: char) -> bool {
+    c == ' ' || c == '\t' || c == '-'
+}
+
+fn is_token_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The parts of every identifier in `text`, lowercase: split at `_`, at a lower-to-upper change
+/// (`fleetSnapshot`), before the last capital of an acronym (`XMLHttp`) and between letters and digits.
+fn line_parts(text: &str) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut token = 0;
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !is_token_char(chars[i].1) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && is_token_char(chars[j].1) {
+            j += 1;
+        }
+        // chars[i..j] is one token.
+        let mut start = i;
+        for k in i..=j {
+            let cut = if k == j {
+                true
+            } else if k == start {
+                false
+            } else {
+                let (prev, cur) = (chars[k - 1].1, chars[k].1);
+                let next = chars.get(k + 1).filter(|_| k + 1 < j).map(|c| c.1);
+                cur == '_'
+                    || prev == '_'
+                    || (prev.is_lowercase() && cur.is_uppercase())
+                    || (prev.is_alphabetic() && cur.is_ascii_digit())
+                    || (prev.is_ascii_digit() && cur.is_alphabetic())
+                    || (prev.is_uppercase() && cur.is_uppercase() && next.is_some_and(char::is_lowercase))
+            };
+            if cut {
+                if k > start {
+                    let begin = chars[start].0;
+                    let end = chars.get(k).map_or(text.len(), |c| c.0);
+                    let piece = &text[begin..end];
+                    if piece != "_" && !piece.chars().all(|c| c == '_') {
+                        parts.push(Part {
+                            text: piece.to_lowercase(),
+                            start: begin,
+                            end,
+                            token,
+                        });
+                    }
+                }
+                start = k;
+            }
+        }
+        token += 1;
+        i = j;
+    }
+    parts
+}
+
+/// The last segment of a qualified name (`refresh::refresh`, `Stats.Service`), when the whole
+/// text is identifiers joined by `::` or `.`.
+fn qualified(text: &str) -> Option<&str> {
+    if !(text.contains("::") || text.contains('.')) {
+        return None;
+    }
+    let plain = text
+        .split("::")
+        .flat_map(|segment| segment.split('.'))
+        .all(|piece| !piece.is_empty() && piece.chars().all(is_token_char));
+    plain.then(|| text.rsplit(['.', ':']).next().unwrap_or(text))
+}
+
+// ---------------------------------------------------------------- scanning
+
+struct RawMatch {
+    line: u32,
+    /// Set when every match on the line sits in a string or a comment.
+    literal: Option<LiteralKind>,
+    text: String,
+}
+
+struct RawFile {
+    path: String,
+    lang: Option<Lang>,
+    doc: bool,
+    matches: Vec<RawMatch>,
+}
+
+const SKIPPED_DIRS: &[&str] = &[
+    "node_modules",
+    "vendor",
+    "target",
+    "bin",
+    "obj",
+    "dist",
+    "build",
+    "out",
+    "generated",
+    ".git",
+    ".stone",
+    ".next",
+    ".nuxt",
+    ".dart_tool",
+    "__pycache__",
+    "venv",
+    ".venv",
+    "pods",
+    "coverage",
+    ".gradle",
+    ".idea",
+    ".vs",
+    "third_party",
+];
+
+const SKIPPED_SUFFIXES: &[&str] = &[
+    ".min.js",
+    ".min.css",
+    ".map",
+    ".lock",
+    "package-lock.json",
+    ".designer.cs",
+    ".g.cs",
+    ".g.dart",
+    ".freezed.dart",
+    ".generated.cs",
+    "modelsnapshot.cs",
+    ".svg",
+    ".snap",
+];
+
+const DOC_EXTENSIONS: &[&str] = &["md", "mdx", "markdown", "rst", "txt", "adoc", "org"];
+
+/// Markers in the first lines of a file a tool wrote.
+const GENERATED_MARKERS: &[&str] = &["<auto-generated", "@generated", "this file was generated", "do not edit"];
+
+/// A generated or vendored path: not the author's text.
+fn skipped_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let mut segments: Vec<&str> = lower.split('/').collect();
+    let file = segments.pop().unwrap_or("");
+    segments.iter().any(|dir| SKIPPED_DIRS.contains(dir)) || SKIPPED_SUFFIXES.iter().any(|suffix| file.ends_with(suffix))
+}
+
+fn snippet(line: &str) -> String {
+    let line = line.trim();
+    match line.char_indices().nth(SNIPPET_CHARS) {
+        Some((cut, _)) => format!("{}...", &line[..cut]),
+        None => line.to_string(),
+    }
+}
+
+/// The matching lines of one file, or `None` for a file that is skipped, binary or has none.
+fn scan_file(root: &Path, path: &str, words: &Words) -> Option<RawFile> {
+    if skipped_path(path) {
+        return None;
+    }
+    let abs = root.join(path);
+    if std::fs::metadata(&abs).ok()?.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&abs).ok()?;
+    if bytes.iter().take(4096).any(|b| *b == 0) {
+        return None;
+    }
+    let src = String::from_utf8_lossy(&bytes);
+    let longest = words.longest();
+    if longest.is_ascii() && !src.to_ascii_lowercase().contains(longest) {
+        return None;
+    }
+    let head: String = src.chars().take(600).collect::<String>().to_ascii_lowercase();
+    if GENERATED_MARKERS.iter().any(|marker| head.contains(marker)) {
+        return None;
+    }
+    let lang = lang_of(path);
+    let extension = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let config = matches!(lang, Some(Lang::Json | Lang::Yaml));
+    let doc = DOC_EXTENSIONS.contains(&extension.as_str())
+        || (config && {
+            let sniff = src.chars().take(4096).collect::<String>().to_ascii_lowercase();
+            sniff.contains("openapi") || sniff.contains("swagger")
+        });
+
+    let mut found: Vec<(u32, usize, Vec<usize>, String)> = Vec::new();
+    let mut offset = 0;
+    for (index, raw) in src.split_inclusive('\n').enumerate() {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let starts = words.find_in(line);
+        if !starts.is_empty() {
+            found.push((
+                index as u32 + 1,
+                offset,
+                starts.iter().map(|s| offset + s).collect(),
+                snippet(line),
+            ));
+        }
+        offset += raw.len();
+    }
+    if found.is_empty() {
+        return None;
+    }
+    // Only a source file with a grammar says what a match sits in; its parse costs nothing for
+    // the files that did not match.
+    let spans: Vec<LiteralSpan> = match lang {
+        Some(lang) if !doc => literal_spans(lang, path, &src),
+        _ => Vec::new(),
+    };
+    let literal_at = |at: usize| -> Option<LiteralKind> {
+        let i = spans.partition_point(|span| span.end <= at);
+        spans.get(i).filter(|span| span.start <= at).map(|span| span.kind)
+    };
+    let matches = found
+        .into_iter()
+        .map(|(line, _, starts, text)| {
+            let kinds: Vec<Option<LiteralKind>> = starts.iter().map(|at| literal_at(*at)).collect();
+            let literal = if kinds.iter().all(Option::is_some) {
+                kinds[0]
+            } else {
+                None
+            };
+            RawMatch { line, literal, text }
+        })
+        .collect();
+    Some(RawFile {
+        path: path.to_string(),
+        lang,
+        doc,
+        matches,
+    })
+}
+
+// ---------------------------------------------------------------- the index
+
+struct Sym {
+    qname: String,
+    kind: String,
+    line_start: u32,
+    line_end: u32,
+    is_test: bool,
+}
+
+struct Definition {
+    id: i64,
+    file_id: i64,
+    occurrence: Occurrence,
+    rank: u8,
+    name_len: usize,
+}
+
+/// Symbols whose name is the searched name, or contains the searched words; a qualified name
+/// asks for the symbols whose qualified name ends in it.
+fn definitions(
+    conn: &Connection,
+    text: &str,
+    qualified_name: bool,
+    words: &Words,
+    kind: Option<&str>,
+) -> Result<Vec<Definition>, EngineError> {
+    let like = format!("%{}%", escape_like(words.longest()));
+    let colons = format!("*::{}", escape_glob(text));
+    let dot = format!("*.{}", escape_glob(text));
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.file_id, s.qname, s.name, s.kind, s.signature, s.line_start, s.line_end, s.is_test, f.path \
+         FROM symbols s JOIN files f ON f.id = s.file_id \
+         WHERE (s.name LIKE ?1 ESCAPE '\\' OR s.qname = ?2 OR s.qname GLOB ?3 OR s.qname GLOB ?4) \
+           AND (?5 IS NULL OR s.kind = ?5) AND (?5 = 'file' OR s.kind != 'file') \
+         LIMIT ?6",
+    )?;
+    let rows = stmt.query_map(params![like, text, colons, dot, kind, DEFINITION_ROWS], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, u32>(6)?,
+            row.get::<_, u32>(7)?,
+            row.get::<_, bool>(8)?,
+            row.get::<_, String>(9)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, file_id, qname, name, symbol_kind, signature, line_start, line_end, is_test, path) = row?;
+        // A test method is listed with the tests.
+        if is_test {
+            continue;
+        }
+        let tail = qname == text
+            || qname.ends_with(&format!("::{text}"))
+            || qname.ends_with(&format!(".{text}"));
+        if qualified_name {
+            if !tail {
+                continue;
+            }
+        } else if !words.matches(&name) {
+            continue;
+        }
+        let rank = if qname == text {
+            0
+        } else if words.equals(&name) {
+            1
+        } else if symbol_kind == "type" {
+            2
+        } else {
+            3
+        };
+        out.push(Definition {
+            id,
+            file_id,
+            rank,
+            name_len: name.len(),
+            occurrence: Occurrence {
+                label: "definition".to_string(),
+                path,
+                lines: [line_start, line_end],
+                kind: Some(symbol_kind),
+                symbol: None,
+                text: snippet(signature.lines().next().unwrap_or("")),
+            },
+        });
+    }
+    out.sort_by(|a, b| {
+        (a.rank, a.name_len, &a.occurrence.path, a.occurrence.lines[0]).cmp(&(
+            b.rank,
+            b.name_len,
+            &b.occurrence.path,
+            b.occurrence.lines[0],
+        ))
+    });
+    Ok(out)
+}
+
+/// `StatsEndpoints.GetFleetSnapshot` from a long qualified name: its last two segments.
+fn short_qname(qname: &str) -> String {
+    let qname = qname.rsplit('#').next().unwrap_or(qname);
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let bytes = qname.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b':' && bytes.get(i + 1) == Some(&b':') {
+            cuts.push((i, 2));
+            i += 2;
+        } else {
+            if bytes[i] == b'.' {
+                cuts.push((i, 1));
+            }
+            i += 1;
+        }
+    }
+    if cuts.len() < 2 {
+        return qname.to_string();
+    }
+    let (cut, width) = cuts[cuts.len() - 2];
+    qname[cut + width..].to_string()
+}
+
+fn file_symbols(conn: &Connection, file_id: i64) -> Result<Vec<Sym>, EngineError> {
+    let mut stmt = conn.prepare(
+        "SELECT 0, qname, kind, line_start, line_end, is_test FROM symbols \
+         WHERE file_id = ?1 AND kind NOT IN ('file', 'project') ORDER BY line_start, line_end DESC",
+    )?;
+    let rows = stmt.query_map([file_id], |row| {
+        Ok(Sym {
+            qname: row.get(1)?,
+            kind: row.get(2)?,
+            line_start: row.get(3)?,
+            line_end: row.get(4)?,
+            is_test: row.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// `(name, kind, line)` of the reference sites of a file.
+fn file_refs(conn: &Connection, file_id: i64) -> Result<Vec<(String, String, u32)>, EngineError> {
+    let mut stmt = conn.prepare("SELECT name, kind, line FROM refs WHERE file_id = ?1")?;
+    let rows = stmt.query_map([file_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn file_id_of(conn: &Connection, path: &str) -> Result<Option<i64>, EngineError> {
+    let mut stmt = conn.prepare("SELECT id FROM files WHERE path = ?1")?;
+    let mut rows = stmt.query([path])?;
+    Ok(rows.next()?.map(|row| row.get(0)).transpose()?)
+}
+
+/// The labelled lines of one scanned file. `claimed` collects the definitions whose declaration
+/// line was met, which is not an occurrence of its own.
+fn label_file(
+    conn: &Connection,
+    file: &RawFile,
+    words: &Words,
+    defs: &[Definition],
+    claimed: &mut HashSet<i64>,
+) -> Result<Vec<Occurrence>, EngineError> {
+    let file_id = file_id_of(conn, &file.path)?;
+    let (symbols, refs) = match file_id {
+        Some(id) if file.lang.is_some() => (file_symbols(conn, id)?, file_refs(conn, id)?),
+        _ => (Vec::new(), Vec::new()),
+    };
+    let own_defs: Vec<&Definition> = defs.iter().filter(|d| Some(d.file_id) == file_id).collect();
+    let mut out = Vec::new();
+    for m in &file.matches {
+        let line = m.line;
+        let inside: Vec<&Sym> = symbols
+            .iter()
+            .filter(|s| s.line_start <= line && line <= s.line_end)
+            .collect();
+        let named = inside
+            .iter()
+            .filter(|s| s.kind != "module")
+            .min_by_key(|s| s.line_end - s.line_start);
+        let in_test = inside.iter().any(|s| s.is_test);
+        let mut ref_kinds = refs
+            .iter()
+            .filter(|(name, _, at)| *at == line && words.matches(name))
+            .map(|(_, kind, _)| kind.as_str())
+            .peekable();
+        let has_refs = ref_kinds.peek().is_some();
+        let label = if file.doc {
+            "doc"
+        } else if file.lang.is_none() {
+            "string"
+        } else if in_test {
+            "test"
+        } else if let Some(kind) = m.literal {
+            match kind {
+                LiteralKind::Comment => "comment",
+                LiteralKind::String => "string",
+            }
+        } else if matches!(file.lang, Some(Lang::Json | Lang::Yaml)) {
+            "string"
+        } else if has_refs {
+            if ref_kinds.any(|kind| kind == "calls") {
+                "call"
+            } else {
+                "reference"
+            }
+        } else {
+            // The first plain match inside a declaration is its name: listed as the definition.
+            let owner = own_defs
+                .iter()
+                .filter(|d| {
+                    !claimed.contains(&d.id) && d.occurrence.lines[0] <= line && line <= d.occurrence.lines[1]
+                })
+                .min_by_key(|d| d.occurrence.lines[1] - d.occurrence.lines[0]);
+            if let Some(owner) = owner {
+                claimed.insert(owner.id);
+                continue;
+            }
+            "reference"
+        };
+        out.push(Occurrence {
+            label: label.to_string(),
+            path: file.path.clone(),
+            lines: [line, line],
+            kind: None,
+            symbol: (label != "doc").then(|| named.map(|s| short_qname(&s.qname))).flatten(),
+            text: m.text.clone(),
+        });
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- the answer
+
+/// Every occurrence of the name or words in `q.target`, labelled.
+pub(crate) fn find(repo: &Repo, conn: &Connection, q: &CodeQuery, kind: Option<&str>) -> Result<FindResult, EngineError> {
+    let text = q.target.trim();
+    let tail = qualified(text);
+    let words = Words::new(tail.unwrap_or(text))
+        .ok_or_else(|| EngineError::Invalid("give a name or words to find".to_string()))?;
+    let defs = definitions(conn, text, tail.is_some(), &words, kind)?;
+
+    let mut all: Vec<Occurrence> = defs.iter().map(|d| d.occurrence.clone()).collect();
+    // A kind asks for symbols only.
+    if kind.is_none() {
+        let root = repo.store.layout.root.clone();
+        let listing = list_files(repo, true);
+        let mut paths = listing.paths;
+        paths.sort();
+        paths.dedup();
+        let scanned: Vec<RawFile> = paths
+            .par_iter()
+            .filter_map(|path| scan_file(&root, path, &words))
+            .collect();
+        let mut claimed = HashSet::new();
+        for file in &scanned {
+            all.extend(label_file(conn, file, &words, &defs, &mut claimed)?);
+        }
+    }
+
+    let mut counts = FindCounts::default();
+    let mut by_label: BTreeMap<usize, Vec<Occurrence>> = BTreeMap::new();
+    for occurrence in all {
+        counts.add(&occurrence.label);
+        let order = LABELS.iter().position(|l| *l == occurrence.label).unwrap_or(LABELS.len());
+        by_label.entry(order).or_default().push(occurrence);
+    }
+
+    let limit = effective_limit(q.limit);
+    let mut collapsed_docs = Vec::new();
+    let mut dropped: Vec<String> = Vec::new();
+    let mut hits = Vec::new();
+    for (order, mut list) in by_label {
+        if LABELS[order] != "definition" {
+            list.sort_by(|a, b| (&a.path, a.lines[0]).cmp(&(&b.path, b.lines[0])));
+        }
+        if LABELS[order] == "doc" && !q.docs && list.len() > DOC_LINES_SHOWN {
+            let mut files: BTreeMap<String, u32> = BTreeMap::new();
+            for occurrence in &list {
+                *files.entry(occurrence.path.clone()).or_default() += 1;
+            }
+            collapsed_docs = files.into_iter().map(|(path, lines)| DocFile { path, lines }).collect();
+            continue;
+        }
+        for (i, occurrence) in list.into_iter().enumerate() {
+            if i < limit {
+                hits.push(occurrence);
+            } else {
+                dropped.push(occurrence.line());
+            }
+        }
+    }
+    if let Some(budget) = q.budget {
+        let mut spent = 0;
+        let mut kept = Vec::new();
+        let mut stopped = false;
+        for occurrence in hits {
+            let cost = occurrence.cost();
+            stopped = stopped || (!kept.is_empty() && spent + cost > budget);
+            if stopped {
+                dropped.push(occurrence.line());
+            } else {
+                spent += cost;
+                kept.push(occurrence);
+            }
+        }
+        hits = kept;
+    }
+    let caveat = hits.iter().any(|h| h.label == "call").then(|| CALL_CAVEAT.to_string());
+    Ok(FindResult {
+        query: text.to_string(),
+        counts,
+        hits,
+        truncated: !dropped.is_empty(),
+        omitted: dropped.len(),
+        left_out: tiers::left_out("results", &dropped),
+        collapsed_docs,
+        caveat,
+        note: still_building_note(conn)?,
+    })
+}

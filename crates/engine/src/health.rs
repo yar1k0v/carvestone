@@ -1,4 +1,4 @@
-//! Health signals for the lines of `stone map`: what an agent should look at before it drills in.
+//! Health signals for the lines of `stone context`: what an agent should look at before it drills in.
 //!
 //! Each item label gets a short list of tags, in a fixed order:
 //! - `stale`: `stone check` finds the item stale (its code moved on after it was last re-read);

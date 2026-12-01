@@ -16,7 +16,7 @@ use crate::repo::{EngineError, Repo};
 /// Ready tasks the map lists; the rest are counted only.
 pub const READY: usize = 5;
 
-/// Everything `stone map` prints, in the order a session asks for it.
+/// Everything `stone context` prints with no argument, in the order a session asks for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectMap {
     pub project: String,

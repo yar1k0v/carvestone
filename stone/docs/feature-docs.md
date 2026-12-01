@@ -25,7 +25,7 @@ Status: live
 - A doc names the components it describes in `components`. A doc marked `level: hld` or `level: lld` shows in `stone arch hld` and `stone arch lld`.
 - The Product page reads `docs/product-overview` and every `docs/feature-*` doc. A `Status:` line above the first section sets the status of a feature.
 - Library docs stay in Docs MCP. `reference` items and component `libraries` point at it ([[ADR-9]]).
-- `stone/index.md` lists every item with its description. Each write keeps it current, `stone index` writes it whole, and `stone check` warns when it is stale ([[CS-236]]).
+- `stone/index.md` lists every item with its description. Each write keeps it current, `stone check --fix` writes it whole, and `stone check` warns when it is stale ([[CS-236]]).
 - `stone export --okf <folder>` writes a one-way copy of the store where every relation is a standard markdown link ([[CS-237]]).
 - `stone config add-doc-root <folder>` adds a folder of plain docs to `doc_roots`.
 - A section edit that would drop nested sections fails and names them. `--replace-nested` overrides ([[CS-228]]). `--remove-section` removes a section with everything under it.
@@ -47,9 +47,9 @@ A doc takes `level: business | product | feature | spec`, then the design levels
 | `stone get <id>#<anchor>` | Print one section |
 | `stone list --type doc` | List docs |
 | `stone list --stale` | List docs, references and architecture items that need another look |
-| `stone rename <id> <new-id>` | Give a doc a new id and update every link to it |
+| `stone edit <id> --rename <new-id>` | Give a doc a new id and update every link to it |
 | `stone delete <id>` | Delete a doc. Refused while another item links to it |
-| `stone index` | Write `stone/index.md` |
+| `stone check --fix` | Rewrite `stone/index.md` when it is out of date |
 | `stone export --okf <folder>` | Write a copy with standard markdown links |
 | `stone serve` | Serve the site (`--port`, `--open`, `--no-watch`) |
 | `stone check` | Validate the store |

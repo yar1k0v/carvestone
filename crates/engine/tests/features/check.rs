@@ -62,6 +62,22 @@ fn a_healthy_store_has_no_problems() {
 }
 
 #[test]
+fn problems() {
+    let store = healthy();
+    store.write("crates/stray/lib.rs", "pub fn lost() {}\n");
+    store.write("crates/stray/logo.png", "x");
+    // Config needs no owner, so this file adds no problem.
+    store.write("crates/stray/settings.json", "{\"a\": 1}");
+    store.git_track();
+
+    let found: Vec<String> = store.repo().check().unwrap().iter().map(ToString::to_string).collect();
+    let want = [
+        "crates/stray/lib.rs:1: owner: no arch element owns this file; add it to the code globs of one component in stone/arch/",
+    ];
+    assert_eq!(found, want);
+}
+
+#[test]
 fn a_broken_link_and_a_bad_status_are_caught() {
     let store = healthy();
     store.write(

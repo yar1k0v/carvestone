@@ -173,8 +173,20 @@ CREATE TABLE symbols (
     line_start INTEGER NOT NULL,
     line_end   INTEGER NOT NULL,
     lang       TEXT NOT NULL,
-    project    TEXT
+    project    TEXT,
+    modifiers  TEXT NOT NULL DEFAULT '',
+    is_test    INTEGER NOT NULL DEFAULT 0
 );
+-- `#region` groups: shown by the outline only, never a symbol, so no search or edge can reach one.
+CREATE TABLE regions (
+    id         INTEGER PRIMARY KEY,
+    file_id    INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    parent_id  INTEGER REFERENCES symbols(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    line_start INTEGER NOT NULL,
+    line_end   INTEGER NOT NULL
+);
+CREATE INDEX regions_file ON regions(file_id);
 CREATE INDEX symbols_file ON symbols(file_id);
 CREATE INDEX symbols_qname ON symbols(qname);
 CREATE INDEX symbols_name ON symbols(name);

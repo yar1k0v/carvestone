@@ -141,6 +141,8 @@ pub(crate) fn extract_dart(path: &str, src: &str) -> FileFacts {
             doc: None,
             line_start: 1,
             line_end: src.lines().count().max(1) as u32,
+            modifiers: Vec::new(),
+            test: false,
         }],
         refs: Vec::new(),
         imports: Vec::new(),
@@ -149,7 +151,9 @@ pub(crate) fn extract_dart(path: &str, src: &str) -> FileFacts {
         claimed: HashSet::new(),
     };
     walk_decls(root, src, 0, 0, &mut sink);
+    walk_tests(root, src, &mut sink, 0);
     walk_sites(root, src, &mut sink, 0, 0);
+    crate::regions::add_regions(&mut sink.decls, src, crate::regions::Marker::Comment);
 
     facts.decls = sink.decls;
     facts.refs = sink.refs;
@@ -383,6 +387,7 @@ fn push(out: &mut Sink, node: Node, src: &str, name: &str, kind: DeclKind, paren
     } else {
         format!("{}.{name}", out.decls[parent].qname)
     };
+    let modifiers = modifiers_of(node, src, name, kind, &signature);
     out.decls.push(Decl {
         name: name.to_string(),
         qname,
@@ -392,10 +397,98 @@ fn push(out: &mut Sink, node: Node, src: &str, name: &str, kind: DeclKind, paren
         doc: doc_above(node, src),
         line_start: line_of(node.start_position().row),
         line_end: line_of(node.end_position().row),
+        modifiers,
+        test: false,
     });
     let index = out.decls.len() - 1;
     out.by_node.entry(node.id()).or_insert(index);
     index
+}
+
+/// What the outline shows: `private` for a name that starts with `_`, then `static`, `const` (a
+/// field), `abstract` and `override` (the `@override` annotation).
+fn modifiers_of(node: Node, src: &str, name: &str, kind: DeclKind, signature: &str) -> Vec<String> {
+    let before = signature.find(name).map_or(signature, |at| &signature[..at]);
+    let words: Vec<&str> = before.split_whitespace().collect();
+    let has = |word: &str| words.contains(&word);
+    let mut out = Vec::new();
+    if name.starts_with('_') {
+        out.push("private".to_string());
+    }
+    if has("static") {
+        out.push("static".to_string());
+    }
+    if has("const") && kind == DeclKind::Member {
+        out.push("const".to_string());
+    }
+    if has("abstract") {
+        out.push("abstract".to_string());
+    }
+    if kids(node)
+        .iter()
+        .any(|child| child.kind() == "annotation" && text(*child, src).trim() == "@override")
+    {
+        out.push("override".to_string());
+    }
+    out
+}
+
+/// `test('title', ...)`, `testWidgets('title', ...)` and `it('title', ...)` anywhere in the file
+/// are test declarations under the declaration that holds them (a `group` only groups). A test is
+/// named by its quoted title, which no call can ever resolve to; its call node is its scope.
+fn walk_tests(node: Node, src: &str, out: &mut Sink, depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    if node.kind() == "call_expression"
+        && let Some(function) = callee(node)
+        && function.kind() == "identifier"
+        && matches!(text(function, src).trim(), "test" | "testWidgets" | "it")
+        && let Some(title) = first_string(node.child_by_field_name("arguments"), src)
+    {
+        let line_start = line_of(node.start_position().row);
+        let line_end = line_of(node.end_position().row);
+        let parent = out
+            .decls
+            .iter()
+            .rposition(|d| d.line_start <= line_start && line_end <= d.line_end)
+            .unwrap_or(0);
+        let name = format!("\"{title}\"");
+        let qname = format!("{}.{name}", out.decls[parent].qname);
+        out.decls.push(Decl {
+            name: name.clone(),
+            qname,
+            kind: DeclKind::Function,
+            parent: Some(parent),
+            signature: name,
+            doc: None,
+            line_start,
+            line_end,
+            modifiers: Vec::new(),
+            test: true,
+        });
+        let index = out.decls.len() - 1;
+        out.by_node.entry(node.id()).or_insert(index);
+    }
+    for child in kids(node) {
+        walk_tests(child, src, out, depth + 1);
+    }
+}
+
+/// The first string literal of an argument list, without its quotes.
+fn first_string(arguments: Option<Node>, src: &str) -> Option<String> {
+    fn find<'t>(node: Node<'t>, depth: usize) -> Option<Node<'t>> {
+        if depth > 6 {
+            return None;
+        }
+        if node.kind() == "string_literal" {
+            return Some(node);
+        }
+        kids(node).into_iter().find_map(|child| find(child, depth + 1))
+    }
+    let literal = find(arguments?, 0)?;
+    let title = text(literal, src).trim().trim_matches(['"', '\'']).to_string();
+    if title.is_empty() { None } else { Some(title) }
 }
 
 fn field_text(node: Node, field: &str, src: &str) -> Option<String> {

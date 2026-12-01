@@ -6,7 +6,7 @@
 //! blocks. [`snippet`] is what `stone hook install <harness> --dry-run` prints to paste.
 //!
 //! The Claude Code SessionStart hook can also be written into the user's `.claude/settings.json`
-//! (`stone init --session-hook`, `stone map --install-hook`): the merge keeps every other key, the
+//! (`stone init --session-hook`): the merge keeps every other key, the
 //! order of the file and its line endings (CRLF stays CRLF), and a second run writes nothing.
 
 use crate::memory;

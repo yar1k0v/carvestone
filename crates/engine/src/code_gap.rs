@@ -12,8 +12,6 @@ pub(crate) enum Asked<'a> {
     Lang(&'a str),
     /// A file in a type Stone does not parse.
     UnparsedFile,
-    /// No target (`find`): everything the store holds.
-    Store,
 }
 
 /// The lines, joined with `\n`, no newline at the end.
@@ -35,19 +33,6 @@ pub(crate) fn gap(conn: &Connection, asked: Asked, terms: &[&str]) -> Result<Str
             }
         }
         Asked::UnparsedFile => "indexed for this file: nothing, Stone does not parse this file type".to_string(),
-        Asked::Store => {
-            // A project manifest (`Cargo.toml`, `*.csproj`) is a row too, but not a language
-            // Stone parses for declarations, so it is left out here as `code native` does.
-            let mut stmt = conn.prepare(
-                "SELECT DISTINCT lang FROM files WHERE lang IS NOT NULL AND lang <> 'project' ORDER BY lang",
-            )?;
-            let langs: Vec<String> = stmt.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
-            if langs.is_empty() {
-                "indexed here: no code".to_string()
-            } else {
-                format!("indexed here: declarations of {}", langs.join(", "))
-            }
-        }
     };
     // Every term is quoted for the shell, so a name with a quote cannot break the command.
     let search: String = terms
@@ -55,7 +40,7 @@ pub(crate) fn gap(conn: &Connection, asked: Asked, terms: &[&str]) -> Result<Str
         .map(|term| format!(" -e \"{}\"", term.replace('"', "")))
         .collect();
     Ok(format!(
-        "{first}\nnot indexed: string literals, config keys\nnext: git grep -n -F{search}"
+        "{first}\nnot indexed: string literals, nested config keys\nnext: git grep -n -F{search}"
     ))
 }
 

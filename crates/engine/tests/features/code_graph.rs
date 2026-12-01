@@ -52,11 +52,15 @@ fn rust_project() -> Store {
     ])
 }
 
+/// A Terraform resource, and a second file in its folder that names it.
+const TF_VPC: &str = "resource \"aws_vpc\" \"main\" {\n  cidr_block = \"10.0.0.0/16\"\n}\n";
+const TF_SUBNET: &str = "resource \"aws_subnet\" \"a\" {\n  vpc_id = aws_vpc.main.id\n}\n";
+
 #[test]
 fn each_language_finds_a_definition_and_its_call_site_in_another_file() {
     // (language, files, name, find lines, uses lines); only the file of each expected line is checked.
     type Row<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a [&'a str], &'a [&'a str]);
-    let rows: [Row; 11] = [
+    let rows: [Row; 15] = [
         (
             "rust",
             &[
@@ -253,19 +257,90 @@ fn each_language_finds_a_definition_and_its_call_site_in_another_file() {
             &["src/lib/util.dart#helper  src/lib/util.dart:L1-3  function  exact  int helper()"],
             &["src/lib/app.dart#run  src/lib/app.dart:L3-5  calls  exact  @L4 int run()"],
         ),
+        (
+            "sql",
+            &[
+                (
+                    "src/db/customers.sql",
+                    "CREATE TABLE customers (\n  id INT PRIMARY KEY\n);\n",
+                ),
+                (
+                    "src/db/orders.sql",
+                    "CREATE TABLE orders (\n  id INT PRIMARY KEY,\n  customer_id INT REFERENCES customers(id)\n);\n",
+                ),
+            ],
+            "customers",
+            &["customers  src/db/customers.sql:L1-3  type  exact  CREATE TABLE customers ("],
+            &["orders  src/db/orders.sql:L1-4  references  exact  @L1 CREATE TABLE orders ("],
+        ),
+        (
+            "terraform",
+            &[
+                ("src/infra/net/main.tf", TF_VPC),
+                ("src/infra/net/outputs.tf", TF_SUBNET),
+            ],
+            "aws_vpc.main",
+            &["src/infra/net#aws_vpc.main  src/infra/net/main.tf:L1-3  type  exact  resource \"aws_vpc\" \"main\" {"],
+            &[],
+        ),
+        (
+            "json",
+            &[(
+                "src/config/app.json",
+                "{\n  \"database\": {\n    \"host\": \"x\"\n  }\n}\n",
+            )],
+            "database",
+            &["src/config/app.json#database  src/config/app.json:L2-4  member  exact  \"database\": {"],
+            &[],
+        ),
+        (
+            "yaml",
+            &[("src/config/app.yaml", "server:\n  port: 80\n")],
+            "server",
+            &["src/config/app.yaml#server  src/config/app.yaml:L1-2  member  exact  server:"],
+            &[],
+        ),
     ];
     for (lang, files, name, want_find, want_uses) in rows {
         let store = project(files);
         let repo = store.repo();
         let found = find(&repo, &query(name)).unwrap();
         let used = uses(&repo, &query(name)).unwrap();
+        let found_lines: Vec<String> = found.hits.iter().map(Hit::line).collect();
+        let used_lines: Vec<String> = used.hits.iter().map(Hit::line).collect();
         for want in want_find {
-            assert!(paths(&found.hits).contains(&file_of(want)), "{lang} find: {want}");
+            assert!(
+                paths(&found.hits).contains(&file_of(want)),
+                "{lang} find: {want}; got {found_lines:?}"
+            );
         }
         for want in want_uses {
-            assert!(paths(&used.hits).contains(&file_of(want)), "{lang} uses: {want}");
+            assert!(
+                paths(&used.hits).contains(&file_of(want)),
+                "{lang} uses: {want}; got {used_lines:?}"
+            );
+        }
+        if want_uses.is_empty() {
+            assert!(used_lines.is_empty(), "{lang} uses: want none, got {used_lines:?}");
         }
     }
+
+    // A module block's local `source` imports the Terraform files of that folder.
+    let store = project(&[
+        ("src/infra/net/main.tf", TF_VPC),
+        ("src/infra/net/outputs.tf", TF_SUBNET),
+        ("src/infra/main.tf", "module \"net\" {\n  source = \"./net\"\n}\n"),
+    ]);
+    let used: Vec<String> = uses(&store.repo(), &query("src/infra/net/main.tf"))
+        .unwrap()
+        .hits
+        .iter()
+        .map(Hit::line)
+        .collect();
+    assert_eq!(
+        used,
+        ["src/infra#module.net  src/infra/main.tf:L1-3  imports  exact  @L2 module \"net\" {"]
+    );
 }
 
 #[test]
@@ -281,4 +356,23 @@ fn a_changed_file_shows_in_the_next_query() {
     );
     assert!(!find(&repo, &query("fresh")).unwrap().hits.is_empty());
     assert!(uses(&repo, &query("helper")).unwrap().hits.is_empty());
+}
+
+#[test]
+fn an_empty_answer_says_what_is_not_indexed() {
+    let store = rust_project();
+    let repo = store.repo();
+    let rows = [
+        ("uses", uses(&repo, &query("total")).unwrap().gap),
+        ("find", find(&repo, &query("zzz")).unwrap().gap),
+    ];
+    for (command, gap) in rows {
+        let gap = gap.unwrap_or_else(|| panic!("{command} has no gap"));
+        let lines: Vec<&str> = gap.lines().collect();
+        assert_eq!(lines.len(), 3, "{command}: {gap}");
+        assert_eq!(
+            lines[1], "not indexed: string literals, nested config keys",
+            "{command}"
+        );
+    }
 }

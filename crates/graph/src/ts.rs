@@ -87,6 +87,8 @@ fn extract(lang: Lang, path: &str, src: &str) -> FileFacts {
             doc: None,
             line_start: 1,
             line_end: src.lines().count().max(1) as u32,
+            modifiers: Vec::new(),
+            test: false,
         }],
         refs: Vec::new(),
         imports: Vec::new(),
@@ -95,6 +97,7 @@ fn extract(lang: Lang, path: &str, src: &str) -> FileFacts {
     };
     walk_decls(root, src, 0, 0, &mut sink);
     walk_sites(root, src, &mut sink, 0);
+    crate::regions::add_regions(&mut sink.decls, src, crate::regions::Marker::Comment);
 
     facts.decls = sink.decls;
     facts.refs = sink.refs;
@@ -153,6 +156,11 @@ fn decl_of(node: Node, outer: Node, src: &str, parent: usize, export: Export, de
         "ambient_declaration" | "expression_statement" => {
             let mut cursor = node.walk();
             let children: Vec<Node> = node.named_children(&mut cursor).collect();
+            if node.kind() == "expression_statement"
+                && let Some(call) = children.iter().find(|c| c.kind() == "call_expression")
+            {
+                walk_test_call(*call, src, parent, depth + 1, out);
+            }
             for child in children {
                 if matches!(
                     child.kind(),
@@ -292,6 +300,91 @@ fn decl_of(node: Node, outer: Node, src: &str, parent: usize, export: Export, de
             );
             if let Some(body) = node.child_by_field_name("body") {
                 walk_decls(body, src, index, depth + 1, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `test('title', ...)` and `it('title', ...)` (and their `.only`, `.skip` and `.todo` forms) are
+/// test declarations; a `describe` or `suite` only groups, so its body is searched in place.
+/// A test is named by its quoted title, which no call can ever resolve to.
+fn walk_test_call(call: Node, src: &str, parent: usize, depth: usize, out: &mut Sink) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let Some(function) = call.child_by_field_name("function") else {
+        return;
+    };
+    let root = match function.kind() {
+        "identifier" => text(function, src).trim(),
+        "member_expression" => {
+            let (Some(object), Some(property)) = (
+                function.child_by_field_name("object"),
+                function.child_by_field_name("property"),
+            ) else {
+                return;
+            };
+            if object.kind() != "identifier"
+                || !matches!(
+                    text(property, src).trim(),
+                    "only" | "skip" | "todo" | "concurrent" | "failing"
+                )
+            {
+                return;
+            }
+            text(object, src).trim()
+        }
+        _ => return,
+    };
+    match root {
+        "test" | "it" => {
+            let Some(title) = first_string_argument(call, src) else {
+                return;
+            };
+            let name = format!("\"{title}\"");
+            let qname = if parent == 0 {
+                format!("{}::{name}", out.module)
+            } else {
+                format!("{}.{name}", out.decls[parent].qname)
+            };
+            out.decls.push(Decl {
+                name: name.clone(),
+                qname,
+                kind: DeclKind::Function,
+                parent: Some(parent),
+                signature: name,
+                doc: None,
+                line_start: line_of(call.start_position().row),
+                line_end: line_of(call.end_position().row),
+                modifiers: Vec::new(),
+                test: true,
+            });
+        }
+        "describe" | "suite" => {
+            let Some(arguments) = call.child_by_field_name("arguments") else {
+                return;
+            };
+            let mut cursor = arguments.walk();
+            let Some(callback) = arguments
+                .named_children(&mut cursor)
+                .filter(|a| matches!(a.kind(), "arrow_function" | "function_expression" | "function"))
+                .last()
+            else {
+                return;
+            };
+            let Some(body) = callback.child_by_field_name("body") else {
+                return;
+            };
+            let mut inner = body.walk();
+            let statements: Vec<Node> = body.named_children(&mut inner).collect();
+            for statement in statements {
+                let mut found = statement.walk();
+                if statement.kind() == "expression_statement"
+                    && let Some(inner_call) = statement.named_children(&mut found).find(|c| c.kind() == "call_expression")
+                {
+                    walk_test_call(inner_call, src, parent, depth + 1, out);
+                }
             }
         }
         _ => {}
@@ -494,8 +587,51 @@ fn push(
         doc: doc_above(outer, src),
         line_start: start,
         line_end: end,
+        modifiers: modifiers_of(node, src, kind),
+        test: false,
     });
     out.decls.len() - 1
+}
+
+/// What the outline shows: the access level written (`private`, `protected`; `#name` is private),
+/// then `static`, `const` (a `const` binding that is no function), `abstract`, `override`.
+fn modifiers_of(node: Node, src: &str, kind: DeclKind) -> Vec<String> {
+    let mut access = None;
+    let (mut is_static, mut is_abstract, mut is_override, mut is_const) = (false, false, false, false);
+    for index in 0..node.child_count() {
+        let Some(child) = u32::try_from(index).ok().and_then(|i| node.child(i)) else {
+            continue;
+        };
+        match child.kind() {
+            "accessibility_modifier" => access = Some(child),
+            "static" => is_static = true,
+            "abstract" => is_abstract = true,
+            "override_modifier" => is_override = true,
+            "const" => is_const = kind == DeclKind::Member,
+            _ => {}
+        }
+    }
+    is_abstract |= node.kind().starts_with("abstract_");
+    let mut out = Vec::new();
+    let private_name = node
+        .child_by_field_name("name")
+        .is_some_and(|n| n.kind() == "private_property_identifier");
+    match access.map(|a| text(a, src).trim()) {
+        Some(level @ ("private" | "protected")) => out.push(level.to_string()),
+        _ if private_name => out.push("private".to_string()),
+        _ => {}
+    }
+    for (flag, word) in [
+        (is_static, "static"),
+        (is_const, "const"),
+        (is_abstract, "abstract"),
+        (is_override, "override"),
+    ] {
+        if flag {
+            out.push(word.to_string());
+        }
+    }
+    out
 }
 
 /// The declaration header: everything before the body, whitespace collapsed.

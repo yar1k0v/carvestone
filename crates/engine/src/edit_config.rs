@@ -64,16 +64,23 @@ impl Entry<'_> {
 
 impl Repo {
     /// Adds `path` to `code_roots` in `stone/config.yml`. A folder already listed changes nothing.
+    /// A folder that holds only Markdown is still added, with a warning that names `add-doc-root`.
     pub fn add_code_root(&self, path: &str, dry_run: bool) -> Result<Written, EngineError> {
         let path = path.trim();
         check_code_root(path)?;
-        self.edit_config(dry_run, |old| {
+        let mut written = self.edit_config(dry_run, |old| {
             let config = Config::parse(old)?;
             if config.code_roots.iter().any(|root| root == path) {
                 return Ok(None);
             }
             add_entry(old, &config, Entry::Root(path)).map(Some)
-        })
+        })?;
+        if only_markdown(&self.store.layout.root.join(path)) {
+            written.warnings.push(format!(
+                "`{path}` holds only Markdown files, so the code graph finds nothing there; for plain docs use `stone config add-doc-root {path}` instead"
+            ));
+        }
+        Ok(written)
     }
 
     /// Adds `path` to `doc_roots` in `stone/config.yml`. A folder already listed, in any spelling
@@ -153,6 +160,33 @@ impl Repo {
             warnings: Vec::new(),
         })
     }
+}
+
+/// True when `dir` holds at least one file and every file is `.md` or `.mdx`. Hidden folders,
+/// `node_modules` and `target` are skipped; a folder that cannot be read counts as empty.
+fn only_markdown(dir: &std::path::Path) -> bool {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut found = false;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                if !(name.starts_with('.') || name == "node_modules" || name == "target") {
+                    stack.push(entry.path());
+                }
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if !(lower.ends_with(".md") || lower.ends_with(".mdx")) {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
 }
 
 /// A code root is a folder inside the repo; `.` is the whole repo.

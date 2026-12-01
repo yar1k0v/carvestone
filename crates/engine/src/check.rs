@@ -384,7 +384,7 @@ fn duplicate_ids(snapshot: &Snapshot, out: &mut Vec<Problem>) {
     for members in groups.values().filter(|m| m.len() > 1) {
         let paths: Vec<&str> = members.iter().map(|e| e.path.as_str()).collect();
         let message = format!(
-            "same id as {}; give one a new number (`stone renumber <path>`) or remove one",
+            "same id as {}; give one a new number (`stone edit <path> --renumber`) or remove one",
             paths.join(", ")
         );
         for entry in members {

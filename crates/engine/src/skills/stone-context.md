@@ -13,15 +13,15 @@ Stone holds the project's docs, plans, tasks, decisions and architecture as item
 
 Work through the steps in order and keep a checklist of them. A step that cannot be done is reported, not skipped.
 
-1. **Orient.** When this session has no map yet, run `{stone} map --tree`. Each line is one item: `[..]` holds its health signals (stale, blocked, no components, no tasks, no code, check N, changed Nd), and the line ends with the `{stone} brief <id>` that goes one level deeper. Under the map comes the start of the likely next task's brief. Done when you know which feature or work line the question belongs to.
+1. **Orient.** When this session has no map yet, run `{stone} context --tree`. Each line is one item: `[..]` holds its health signals (stale, blocked, no components, no tasks, no code, check N, changed Nd), and the line ends with the `{stone} brief <id>` that goes one level deeper. Under the map comes the start of the likely next task's brief. Done when you know which feature or work line the question belongs to.
 2. **Route.** Default: `{stone} context "<question or id>"`, which walks the question top-down (business, product, feature, spec, architecture, decisions, open work, code) and names the missing levels. Use `{stone} search "<words>"` instead when you look for a phrase, not a topic. Done when you hold the ids that answer the question, or know that none exists.
 3. **Drill.** Open the best line with the command it ends with: `{stone} brief <id>` for an item with its links, backlinks, code and finished tasks, `{stone} get <id>#<anchor>` for one section. Done when the answer is in hand, or after three drills without one.
-4. **Code.** When the answer needs code (the question names code, or a brief lists code), `{stone} code find <name>`, then `{stone} code outline <file>` and read only the ranges you need; `{stone} code uses <symbol>` lists callers. Done when each file you open was named by stone or by a line range, or the step is reported as not needed.
+4. **Code.** When the answer needs code (the question names code, or a brief lists code), `{stone} code find <name>`, then `{stone} code outline <file>` and read only the ranges you need. Done when each file you open was named by stone or by a line range, or the step is reported as not needed.
 5. **Check.** Reopen each id you quote with `{stone} get <id>#<anchor>` and confirm the quote; fix and recheck, at most 2 rounds. Quote ids as stone prints them. Done when every quote matches its source and every fact carries its id or file, or is marked as not found in stone.
 
 ## Example
 
-Question: "what blocks the planner work?". `{stone} map --tree` shows `feature  Planner ... [blocked 1]`; its drill, `{stone} brief docs/feature-planner`, lists the task waiting on an unfinished one. The answer names both task ids.
+Question: "what blocks the planner work?". `{stone} context --tree` shows `feature  Planner ... [blocked 1]`; its drill, `{stone} brief docs/feature-planner`, lists the task waiting on an unfinished one. The answer names both task ids.
 
 ## Stop and ask
 

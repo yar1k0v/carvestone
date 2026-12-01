@@ -179,7 +179,7 @@ impl Repo {
         };
         // A code root also holds art, config and docs, which no component should own.
         for file in files {
-            if lang_of(&file).is_none() {
+            if lang_of(&file).is_none_or(|lang| lang.is_config()) {
                 continue;
             }
             let owners: Vec<&str> = elements

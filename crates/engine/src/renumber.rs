@@ -324,7 +324,7 @@ impl Repo {
             }
             self.store.rename(lock, &target.id, &new).map_err(|e| {
                 EngineError::Invalid(format!(
-                    "{e}; links already use {}; run `stone renumber {}` again",
+                    "{e}; links already use {}; run `stone edit {} --renumber` again",
                     scheme.short(&new).unwrap_or_else(|| new.to_string()),
                     target.path
                 ))

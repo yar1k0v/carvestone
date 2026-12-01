@@ -20,7 +20,7 @@ pub enum EngineError {
     Frontmatter(#[from] FrontmatterError),
     #[error("{id} not found{}", suggestion.as_ref().map(|s| format!(". Did you mean {s}?")).unwrap_or_default())]
     NotFound { id: String, suggestion: Option<String> },
-    #[error("`{input}` matches {}; keep one file or give one a new number with `stone renumber`", paths.join(", "))]
+    #[error("`{input}` matches {}; keep one file or give one a new number with `stone edit <path> --renumber`", paths.join(", "))]
     Ambiguous { input: String, paths: Vec<String> },
     #[error("{id} has no section #{anchor}{}", sections_hint(anchors))]
     NoSection {

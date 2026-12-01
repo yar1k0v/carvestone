@@ -13,6 +13,10 @@ pub enum Lang {
     JavaScript,
     Python,
     Dart,
+    Sql,
+    Terraform,
+    Json,
+    Yaml,
 }
 
 impl Lang {
@@ -25,7 +29,16 @@ impl Lang {
             Lang::JavaScript => "javascript",
             Lang::Python => "python",
             Lang::Dart => "dart",
+            Lang::Sql => "sql",
+            Lang::Terraform => "terraform",
+            Lang::Json => "json",
+            Lang::Yaml => "yaml",
         }
+    }
+
+    /// Config languages: keys only, no edges and no component owner (ADR-22).
+    pub fn is_config(self) -> bool {
+        matches!(self, Lang::Json | Lang::Yaml)
     }
 }
 
@@ -48,6 +61,19 @@ pub fn lang_of(path: &str) -> Option<Lang> {
         "ts" | "tsx" => Some(Lang::TypeScript),
         "js" | "jsx" | "mjs" | "cjs" => Some(Lang::JavaScript),
         "py" => Some(Lang::Python),
+        "sql" => Some(Lang::Sql),
+        "tf" => Some(Lang::Terraform),
+        "json" | "yaml" | "yml" => {
+            let lower = path.to_ascii_lowercase();
+            let name = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+            if name == "package-lock.json" || name == "pnpm-lock.yaml" || name.ends_with(".min.json") {
+                None
+            } else if ext == "json" {
+                Some(Lang::Json)
+            } else {
+                Some(Lang::Yaml)
+            }
+        }
         _ => None,
     }
 }
@@ -92,6 +118,8 @@ pub enum DeclKind {
     Function,
     Method,
     Member,
+    /// A `#region` group in the source: only the outline shows it, and no reference ever resolves to it.
+    Region,
 }
 
 impl DeclKind {
@@ -104,6 +132,7 @@ impl DeclKind {
             DeclKind::Function => "function",
             DeclKind::Method => "method",
             DeclKind::Member => "member",
+            DeclKind::Region => "region",
         }
     }
 }
@@ -148,6 +177,11 @@ pub struct Decl {
     pub doc: Option<String>,
     pub line_start: u32,
     pub line_end: u32,
+    /// What the outline shows after the kind: `private`, `protected`, `internal`, `static`, `const`,
+    /// `abstract`, `override`. Public is not listed.
+    pub modifiers: Vec<String>,
+    /// A test method: `[Fact]`, `#[test]`, a `test()` call.
+    pub test: bool,
 }
 
 /// A name used at a site: a call, a base type, or a plain reference.

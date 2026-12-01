@@ -7,8 +7,10 @@ use carvestone_index::Index;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
+use crate::code_find;
 use crate::code_gap;
-use crate::code_index::building_note;
+use crate::code_index::{building_note, still_building_note};
+pub use crate::code_find::FindResult;
 use crate::code_rank::rank;
 use crate::refresh::{BATCH_FILES, refresh_in};
 use crate::repo::{EngineError, Repo};
@@ -18,8 +20,6 @@ use crate::tiers;
 const DEFAULT_LIMIT: usize = 20;
 /// Candidates an ambiguity error lists.
 const CANDIDATES_SHOWN: usize = 10;
-/// Rows `find` reads before the limit and budget.
-const FIND_ROWS: i64 = 1000;
 
 /// One code query. Every operation reads the fields it needs and ignores the rest.
 #[derive(Debug, Clone, Default)]
@@ -31,6 +31,8 @@ pub struct CodeQuery {
     pub depth: Option<usize>,
     /// `find`: only symbols of this kind.
     pub kind: Option<String>,
+    /// `find`: list the doc lines too, not a count of doc files.
+    pub docs: bool,
     /// Drop inferred edges.
     pub exact_only: bool,
     pub limit: usize,
@@ -144,6 +146,11 @@ pub(crate) fn cut(hits: Vec<Hit>, limit: usize, budget: Option<usize>) -> (Vec<H
     }
     let omitted = total - kept.len();
     (kept, omitted, tiers::left_out("results", &dropped))
+}
+
+/// Serde skips a flag that is off.
+pub(crate) fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 /// Serde skips a count of zero.
@@ -279,11 +286,11 @@ fn ambiguous(text: &str, names: &[String]) -> EngineError {
     ))
 }
 
-fn escape_like(text: &str) -> String {
+pub(crate) fn escape_like(text: &str) -> String {
     text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
-fn escape_glob(text: &str) -> String {
+pub(crate) fn escape_glob(text: &str) -> String {
     text.replace('[', "[[]").replace('*', "[*]").replace('?', "[?]")
 }
 
@@ -311,46 +318,16 @@ fn result(conn: &Connection, q: &CodeQuery, query: String, hits: Vec<Hit>) -> Re
 const NO_ROOTS_NOTE: &str =
     "no code is indexed, because stone/config.yml has no code_roots; add code_roots: [.] to index the whole repo";
 
-/// Symbols by qualified name, exact name, tail of the qualified name, or prefix of either.
-pub fn find(repo: &Repo, q: &CodeQuery) -> Result<CodeResult, EngineError> {
+/// Every textual occurrence of a name or of words, labelled (definition, call, reference, test,
+/// string, comment, doc) and grouped; see `code_find`. `--kind` lists only the symbols of a kind.
+pub fn find(repo: &Repo, q: &CodeQuery) -> Result<FindResult, EngineError> {
     let text = q.target.trim();
     if text.is_empty() {
-        return Err(EngineError::Invalid("give a name or a prefix to find".to_string()));
+        return Err(EngineError::Invalid("give a name or words to find".to_string()));
     }
     let kind = q.kind.as_deref().map(find_kind).transpose()?;
     let index = open(repo)?;
-    let conn = index.conn();
-    let like = format!("{}%", escape_like(text));
-    let [tail_colons, tail_dot] = tail_patterns(text);
-    let mut stmt = conn.prepare(
-        "SELECT s.qname, s.kind, s.signature, s.line_start, s.line_end, f.path, \
-                CASE WHEN s.qname = ?1 THEN 0 WHEN s.name = ?1 THEN 1 \
-                     WHEN s.qname GLOB ?5 OR s.qname GLOB ?6 THEN 1 ELSE 2 END \
-         FROM symbols s JOIN files f ON f.id = s.file_id \
-         WHERE (s.qname = ?1 OR s.name = ?1 OR s.qname LIKE ?2 ESCAPE '\\' OR s.name LIKE ?2 ESCAPE '\\' \
-                OR s.qname GLOB ?5 OR s.qname GLOB ?6) \
-           AND (?3 IS NULL OR s.kind = ?3) AND (?3 = 'file' OR s.kind != 'file') \
-         ORDER BY 7, s.qname, f.path, s.line_start LIMIT ?4",
-    )?;
-    let hits: Vec<Hit> = stmt
-        .query_map(params![text, like, kind, FIND_ROWS, tail_colons, tail_dot], |row| {
-            let qname: String = row.get(0)?;
-            let kind: String = row.get(1)?;
-            let path: String = row.get(5)?;
-            Ok(symbol_hit(
-                &qname,
-                &kind,
-                &path,
-                [row.get(3)?, row.get(4)?],
-                "exact",
-                row.get(2)?,
-            ))
-        })?
-        .collect::<Result<_, _>>()?;
-    let mut found = result(conn, q, text.to_string(), hits)?;
-    if found.hits.is_empty() {
-        found.gap = Some(code_gap::gap(conn, code_gap::Asked::Store, &[text])?);
-    }
+    let mut found = code_find::find(repo, index.conn(), q, kind)?;
     // A building note wins: the index may fill in soon.
     if found.hits.is_empty() && found.note.is_none() && repo.store.config.code_roots.is_empty() {
         found.note = Some(NO_ROOTS_NOTE.to_string());
@@ -509,8 +486,16 @@ pub struct OutlineEntry {
     pub kind: String,
     /// The header as written, whitespace collapsed.
     pub signature: String,
-    /// The header at a glance: no modifiers, one word per parameter, long generics folded.
+    /// The header at a glance: no modifiers, parameters with their names, long generics folded.
     pub short: String,
+    /// `private`, `protected`, `internal`, `static`, `const`, `abstract`, `override`; public is not listed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub modifiers: Vec<String>,
+    /// A test method or test call.
+    #[serde(skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub test: bool,
     pub lines: [u32; 2],
     pub depth: u32,
 }
@@ -524,7 +509,15 @@ impl OutlineEntry {
             format!("L{}-{}", self.lines[0], self.lines[1])
         };
         let indent = "  ".repeat(self.depth as usize + 1);
-        format!("{indent}{} {}  {lines}", self.kind, self.short)
+        let mut head = self.kind.clone();
+        for word in &self.modifiers {
+            head.push(' ');
+            head.push_str(word);
+        }
+        if self.test {
+            head.push_str(" test");
+        }
+        format!("{indent}{head} {}  {lines}", self.short)
     }
 }
 
@@ -550,6 +543,14 @@ pub struct Outline {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub gap: Option<String>,
+}
+
+/// A declaration or region of a file on its way into an outline.
+struct OutlineRow {
+    id: i64,
+    parent: Option<i64>,
+    region: bool,
+    entry: OutlineEntry,
 }
 
 /// The outline of a file (every declaration in it) or of a symbol (it and everything inside it),
@@ -583,50 +584,95 @@ pub fn outline(repo: &Repo, q: &CodeQuery) -> Result<Outline, EngineError> {
     };
     let path: String = conn.query_row("SELECT path FROM files WHERE id = ?1", [file_id], |row| row.get(0))?;
     let mut stmt = conn.prepare(
-        "SELECT id, parent_id, qname, name, kind, signature, line_start, line_end FROM symbols \
-         WHERE file_id = ?1 AND kind != 'file' ORDER BY line_start, line_end DESC, id",
+        "SELECT id, parent_id, qname, name, kind, signature, line_start, line_end, modifiers, is_test FROM symbols \
+         WHERE file_id = ?1 AND kind != 'file'",
     )?;
-    let rows: Vec<(i64, Option<i64>, OutlineEntry)> = stmt
+    let mut rows: Vec<OutlineRow> = stmt
         .query_map([file_id], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                OutlineEntry {
+            let signature = row
+                .get::<_, String>(5)?
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let name: String = row.get(3)?;
+            let kind: String = row.get(4)?;
+            let modifiers: String = row.get(8)?;
+            Ok(OutlineRow {
+                id: row.get(0)?,
+                parent: row.get(1)?,
+                region: false,
+                entry: OutlineEntry {
                     qname: row.get(2)?,
-                    name: row.get(3)?,
-                    kind: row.get(4)?,
-                    signature: row
-                        .get::<_, String>(5)?
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string(),
-                    short: String::new(),
+                    short: crate::code_short::outline_signature(&signature, &name, &kind),
+                    name,
+                    kind,
+                    signature,
+                    modifiers: modifiers.split_whitespace().map(str::to_string).collect(),
+                    test: row.get(9)?,
                     lines: [row.get(6)?, row.get(7)?],
                     depth: 0,
                 },
-            ))
+            })
         })?
         .collect::<Result<_, _>>()?;
-    let rows = rows.into_iter().map(|(id, parent, mut entry)| {
-        entry.short = crate::code_short::short_signature(&entry.signature, &entry.name, &entry.kind);
-        (id, parent, entry)
-    });
-    // A parent comes before its children in line order, so one pass knows every depth.
+    let mut stmt =
+        conn.prepare("SELECT id, parent_id, title, line_start, line_end FROM regions WHERE file_id = ?1")?;
+    let regions: Vec<OutlineRow> = stmt
+        .query_map([file_id], |row| {
+            let title: String = row.get(2)?;
+            Ok(OutlineRow {
+                // Apart from every symbol id: a region is looked up by nothing.
+                id: -row.get::<_, i64>(0)?,
+                parent: row.get(1)?,
+                region: true,
+                entry: OutlineEntry {
+                    qname: title.clone(),
+                    short: title.clone(),
+                    signature: title.clone(),
+                    name: title,
+                    kind: "region".to_string(),
+                    modifiers: Vec::new(),
+                    test: false,
+                    lines: [row.get(3)?, row.get(4)?],
+                    depth: 0,
+                },
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    rows.extend(regions);
+    // A region starts before its first member and ends after its last; a symbol's parent comes first.
+    rows.sort_by_key(|r| (r.entry.lines[0], std::cmp::Reverse(r.entry.lines[1]), !r.region, r.id));
+    // A parent comes before its children in line order, so one pass knows every depth. A region
+    // holds the entries of its own parent that sit between its markers, one level deeper.
     let mut depth: BTreeMap<i64, u32> = BTreeMap::new();
+    let mut open: Vec<(Option<i64>, u32, u32)> = Vec::new();
     let mut entries = Vec::new();
-    for (id, parent, mut entry) in rows {
+    for OutlineRow { id, parent, region, mut entry } in rows {
+        while open.last().is_some_and(|(_, _, end)| *end < entry.lines[0]) {
+            open.pop();
+        }
         let inside = parent.and_then(|p| depth.get(&p).copied());
+        let is_target = target.file_id.is_none() && !region && target.ids.contains(&id);
         let shown = if target.file_id.is_some() {
             Some(inside.map_or(0, |d| d + 1))
-        } else if target.ids.contains(&id) {
+        } else if is_target {
             Some(0)
         } else {
             inside.map(|d| d + 1)
         };
-        let Some(level) = shown else { continue };
-        depth.insert(id, level);
+        let Some(mut level) = shown else { continue };
+        if !is_target
+            && let Some((_, held, _)) = open.iter().rev().find(|(p, _, _)| *p == parent)
+        {
+            level = held + 1;
+        }
+        if region {
+            open.push((parent, level, entry.lines[1]));
+        } else {
+            depth.insert(id, level);
+        }
         entry.depth = level;
         entries.push(entry);
     }
@@ -650,7 +696,8 @@ pub fn outline(repo: &Repo, q: &CodeQuery) -> Result<Outline, EngineError> {
         entries,
         omitted,
         left_out,
-        note: building_note(conn)?,
+        // Outline reads no native edges, so only an unfinished index is worth a word.
+        note: still_building_note(conn)?,
         gap,
     })
 }

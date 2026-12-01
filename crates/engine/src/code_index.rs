@@ -333,6 +333,7 @@ fn governing_kinds(lang: Lang) -> &'static [ProjectKind] {
         Lang::TypeScript | Lang::JavaScript => &[ProjectKind::Npm, ProjectKind::TsConfig],
         Lang::Python => &[ProjectKind::PyProject],
         Lang::Dart => &[ProjectKind::Pubspec],
+        Lang::Sql | Lang::Terraform | Lang::Json | Lang::Yaml => &[],
     }
 }
 
@@ -344,6 +345,10 @@ pub(crate) fn lang_from(name: &str) -> Option<Lang> {
         Lang::JavaScript,
         Lang::Python,
         Lang::Dart,
+        Lang::Sql,
+        Lang::Terraform,
+        Lang::Json,
+        Lang::Yaml,
     ]
     .into_iter()
     .find(|lang| lang.as_str() == name)
@@ -413,8 +418,17 @@ pub(crate) fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), 
 /// while a pass is unfinished; else the native pass's "out of date" line when
 /// files changed since it ran; else `None`. Code queries print it.
 pub fn building_note(conn: &Connection) -> Result<Option<String>, EngineError> {
+    match still_building_note(conn)? {
+        Some(note) => Ok(Some(note)),
+        None => crate::code_native::stale_note(conn),
+    }
+}
+
+/// Only the "still building" line of [`building_note`], for the answers that never read native
+/// edges (the outline) and so have nothing to say about them being out of date.
+pub fn still_building_note(conn: &Connection) -> Result<Option<String>, EngineError> {
     if meta_value(conn, "code_building")?.as_deref() != Some("1") {
-        return crate::code_native::stale_note(conn);
+        return Ok(None);
     }
     let total: i64 = meta_value(conn, "code_total")?
         .and_then(|value| value.parse().ok())
@@ -457,7 +471,7 @@ impl Shape {
         for decl in facts
             .decls
             .iter()
-            .filter(|d| !matches!(d.kind, DeclKind::File | DeclKind::Project))
+            .filter(|d| !matches!(d.kind, DeclKind::File | DeclKind::Project | DeclKind::Region))
         {
             let parent = decl
                 .parent
@@ -542,6 +556,8 @@ fn parse(cand: &Candidate, known: Option<&Known>) -> Option<(String, Parsed)> {
                 doc: None,
                 line_start: 1,
                 line_end: u32::try_from(text.lines().count().max(1)).unwrap_or(u32::MAX),
+                modifiers: Vec::new(),
+                test: false,
             };
             Parsed::Scip(language.clone(), file)
         }
@@ -745,8 +761,11 @@ fn insert_scip_file(tx: &Transaction, file_id: i64, language: &str, file: &Decl)
 
 fn insert_code(tx: &Transaction, file_id: i64, facts: &FileFacts) -> Result<(), EngineError> {
     let mut symbol = tx.prepare_cached(
-        "INSERT INTO symbols(file_id, qname, name, kind, parent_id, signature, doc, line_start, line_end, lang, project) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL)",
+        "INSERT INTO symbols(file_id, qname, name, kind, parent_id, signature, doc, line_start, line_end, lang, project, modifiers, is_test) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12)",
+    )?;
+    let mut region = tx.prepare_cached(
+        "INSERT INTO regions(file_id, parent_id, title, line_start, line_end) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     let mut fts =
         tx.prepare_cached("INSERT INTO symbols_fts(rowid, name, qname, signature, doc) VALUES (?1, ?2, ?3, ?4, ?5)")?;
@@ -761,6 +780,12 @@ fn insert_code(tx: &Transaction, file_id: i64, facts: &FileFacts) -> Result<(), 
             }
             _ => None,
         };
+        // A region is no symbol: the outline reads it from its own table.
+        if decl.kind == DeclKind::Region {
+            region.execute(params![file_id, parent, decl.name, decl.line_start, decl.line_end])?;
+            ids.push(0);
+            continue;
+        }
         symbol.execute(params![
             file_id,
             decl.qname,
@@ -772,6 +797,8 @@ fn insert_code(tx: &Transaction, file_id: i64, facts: &FileFacts) -> Result<(), 
             decl.line_start,
             decl.line_end,
             facts.lang.as_str(),
+            decl.modifiers.join(" "),
+            decl.test,
         ])?;
         let id = tx.last_insert_rowid();
         fts.execute(params![id, decl.name, decl.qname, decl.signature, decl.doc])?;
@@ -1064,6 +1091,8 @@ fn load_world(conn: &Connection) -> Result<Loaded, EngineError> {
                 doc: row.get(7)?,
                 line_start: row.get(8)?,
                 line_end: row.get(9)?,
+                modifiers: Vec::new(),
+                test: false,
             });
         }
     }

@@ -18,6 +18,7 @@ mod items;
 mod memory;
 mod merge;
 mod paragraphs;
+mod read_hook;
 mod search;
 mod support;
 mod tasks;

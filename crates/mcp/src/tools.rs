@@ -8,7 +8,6 @@ use carvestone_engine::EngineError;
 use carvestone_engine::Repo;
 use carvestone_engine::answer;
 use carvestone_engine::code::{self, CodeQuery};
-use carvestone_engine::code_graph;
 use carvestone_engine::context::context;
 use carvestone_engine::query::ListFilter;
 use carvestone_engine::search::{SearchQuery, search};
@@ -41,7 +40,7 @@ pub fn definitions() -> Vec<Tool> {
         ),
         tool::<CodeArgs>(
             "code",
-            "Query the code graph: find symbols, uses (who depends on a target), deps, impact, path between two targets, explain a component.",
+            "Query the code graph: find every occurrence of a name or words, labelled by kind.",
         ),
         tool::<ContextArgs>(
             "context",
@@ -203,14 +202,10 @@ fn list_tool(repo: &Repo, args: ListArgs) -> Result<Vec<carvestone_engine::query
 /// Arguments of `code`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct CodeArgs {
-    /// find, uses, deps, impact, path or explain.
+    /// find.
     op: String,
-    /// A symbol (qualified or plain name), a file path or `path:line`; for `explain` a component id; for `path` the start.
+    /// A name (qualified or plain) or words.
     target: String,
-    /// `path` only: the other end.
-    to: Option<String>,
-    /// `impact` only: how many hops to follow (default 3).
-    depth: Option<usize>,
     /// Leave out inferred edges.
     #[serde(default)]
     exact: bool,
@@ -221,23 +216,15 @@ struct CodeArgs {
 fn code_tool(repo: &Repo, args: CodeArgs) -> Result<serde_json::Value, EngineError> {
     let q = CodeQuery {
         target: args.target,
-        to: args.to,
-        depth: args.depth,
         exact_only: args.exact,
         budget: args.budget,
         ..CodeQuery::default()
     };
     let value = match args.op.as_str() {
         "find" => serde_json::to_value(code::find(repo, &q)?),
-        "uses" => serde_json::to_value(code::uses(repo, &q)?),
-        "deps" => serde_json::to_value(code::deps(repo, &q)?),
-        "impact" => serde_json::to_value(code_graph::impact(repo, &q)?),
-        "path" if q.to.is_none() => return Err(EngineError::Invalid("path needs `to`".into())),
-        "path" => serde_json::to_value(code_graph::path(repo, &q)?),
-        "explain" => serde_json::to_value(code_graph::explain(repo, &q)?),
         other => {
             return Err(EngineError::Invalid(format!(
-                "unknown op `{other}`; use find, uses, deps, impact, path or explain"
+                "unknown op `{other}`; use find"
             )));
         }
     };

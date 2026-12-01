@@ -11,6 +11,8 @@ use crate::resolve_csharp::CSharpResolver;
 use crate::resolve_dart::DartResolver;
 use crate::resolve_python::PythonResolver;
 use crate::resolve_rust::RustResolver;
+use crate::resolve_sql::SqlResolver;
+use crate::resolve_terraform::TerraformResolver;
 use crate::resolve_ts::TsResolver;
 
 /// A declaration: its file's index in the [`World`] and its index in that file's `decls`.
@@ -145,6 +147,18 @@ static RUST: RustResolver = RustResolver;
 static TS: TsResolver = TsResolver;
 static PYTHON: PythonResolver = PythonResolver;
 static DART: DartResolver = DartResolver;
+static SQL: SqlResolver = SqlResolver;
+static TERRAFORM: TerraformResolver = TerraformResolver;
+static CONFIG: NoEdges = NoEdges;
+
+/// Config files (JSON, YAML) have keys but no sites, so nothing to resolve.
+struct NoEdges;
+
+impl Resolver for NoEdges {
+    fn resolve_files(&self, _world: &World, _files: &[usize]) -> Vec<Edge> {
+        Vec::new()
+    }
+}
 
 /// The resolver for a language. TypeScript and JavaScript share one.
 pub fn resolver_for(lang: Lang) -> &'static dyn Resolver {
@@ -154,16 +168,21 @@ pub fn resolver_for(lang: Lang) -> &'static dyn Resolver {
         Lang::TypeScript | Lang::JavaScript => &TS,
         Lang::Python => &PYTHON,
         Lang::Dart => &DART,
+        Lang::Sql => &SQL,
+        Lang::Terraform => &TERRAFORM,
+        Lang::Json | Lang::Yaml => &CONFIG,
     }
 }
 
-const LANGS: [Lang; 6] = [
+const LANGS: [Lang; 8] = [
     Lang::CSharp,
     Lang::Rust,
     Lang::TypeScript,
     Lang::JavaScript,
     Lang::Python,
     Lang::Dart,
+    Lang::Sql,
+    Lang::Terraform,
 ];
 
 /// Every edge of the world: all files and all projects. Buckets are expanded

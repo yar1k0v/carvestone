@@ -102,7 +102,7 @@ impl Repo {
         self.prefetch_of(id, why, budget).map(Some)
     }
 
-    /// [`Repo::prefetch`] after `stone map`, which already holds the tasks in review and the ready
+    /// [`Repo::prefetch`] after `stone context`, which already holds the tasks in review and the ready
     /// ones, so only the task in progress is looked up.
     pub fn prefetch_after(&self, map: &ProjectMap, budget: usize) -> Result<Option<Prefetch>, EngineError> {
         let found = match self.in_progress()? {

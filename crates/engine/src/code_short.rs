@@ -86,12 +86,26 @@ const PARAM_MODIFIERS: &[&str] = &[
 ];
 
 const MAX: usize = 100;
+/// The outline line is longer: its parameters keep their names.
+const MAX_OUTLINE: usize = 160;
 const MAX_PARAMS: usize = 4;
 const MAX_ARGS: usize = 24;
 
 /// The short form of `signature`, a declaration named `name` of kind `kind` (`type`, `module`,
 /// `function`, `method` or `member`).
 pub fn short_signature(signature: &str, name: &str, kind: &str) -> String {
+    shorten(signature, name, kind, false)
+}
+
+/// The outline form of a header: like [`short_signature`], but every parameter keeps its name
+/// (`Vehicle vehicle`, `data: Dto`) and an explicit `void` return is shown.
+pub fn outline_signature(signature: &str, name: &str, kind: &str) -> String {
+    shorten(signature, name, kind, true)
+}
+
+fn shorten(signature: &str, name: &str, kind: &str, outline: bool) -> String {
+    let max = if outline { MAX_OUTLINE } else { MAX };
+    let cap = |text: String| cap_at(text, max);
     let signature = signature.trim();
     if signature.is_empty() || name.is_empty() {
         return name.to_string();
@@ -157,7 +171,7 @@ pub fn short_signature(signature: &str, name: &str, kind: &str) -> String {
     if rest.starts_with('(')
         && let Some(close) = matching(rest, 0)
     {
-        params = Some(short_params(&rest[1..close]));
+        params = Some(short_params(&rest[1..close], outline));
         rest = rest[close + 1..].trim_start();
     }
     let tail = trim_tail(rest);
@@ -189,7 +203,7 @@ pub fn short_signature(signature: &str, name: &str, kind: &str) -> String {
     } else {
         None
     };
-    let Some(after) = after.filter(|a| !a.is_empty() && *a != "void") else {
+    let Some(after) = after.filter(|a| !a.is_empty() && (outline || *a != "void")) else {
         return cap(out);
     };
     // The return type or bases as written while the line stays short, folded once it does not.
@@ -206,7 +220,7 @@ pub fn short_signature(signature: &str, name: &str, kind: &str) -> String {
         line
     };
     let full = line(after);
-    if full.chars().count() <= MAX {
+    if full.chars().count() <= max {
         return full;
     }
     cap(line(&fold(after)))
@@ -235,10 +249,10 @@ fn trim_tail(rest: &str) -> Option<&str> {
 
 /// One word per parameter, its type in every language (its name where it has none); `self`,
 /// attributes and defaults dropped; more than a few elided.
-fn short_params(params: &str) -> String {
+fn short_params(params: &str, outline: bool) -> String {
     let mut words = Vec::new();
-    collect_params(params, &mut words);
-    if words.len() > MAX_PARAMS {
+    collect_params(params, &mut words, outline);
+    if !outline && words.len() > MAX_PARAMS {
         words.truncate(MAX_PARAMS - 1);
         words.push("…".to_string());
     }
@@ -256,14 +270,14 @@ fn group_inner(param: &str) -> Option<&str> {
     (param.ends_with(closes) && matching(param, 0) == Some(param.len() - 1)).then(|| &param[1..param.len() - 1])
 }
 
-fn collect_params(params: &str, words: &mut Vec<String>) {
+fn collect_params(params: &str, words: &mut Vec<String>, outline: bool) {
     for param in split_top_level(params, ',') {
         let param = match find_top_level(param, "=") {
             Some(at) if !param[at..].starts_with("=>") => &param[..at],
             _ => param,
         };
         if let Some(inner) = group_inner(param.trim()) {
-            collect_params(inner, words);
+            collect_params(inner, words, outline);
             continue;
         }
         // `[FromQuery] string search`, `@Body() dto: Dto`: an attribute is no part of the parameter.
@@ -274,6 +288,12 @@ fn collect_params(params: &str, words: &mut Vec<String>) {
             param = param[word.len()..].trim_start();
         }
         if param.is_empty() {
+            continue;
+        }
+        if outline {
+            if let Some(word) = named_param(param) {
+                words.push(word);
+            }
             continue;
         }
         let word = if let Some(colon) = find_top_level(param, ":") {
@@ -312,6 +332,34 @@ fn collect_params(params: &str, words: &mut Vec<String>) {
     }
 }
 
+/// A parameter as written, name included: its modifiers dropped except `ref`, `out`, `in` and
+/// `params`, a Dart `this.` or `super.` prefix removed, the receiver (`self`, `this`) left out.
+fn named_param(param: &str) -> Option<String> {
+    let parts: Vec<&str> = top_level_words(param)
+        .into_iter()
+        .filter(|w| !PARAM_MODIFIERS.contains(w) || matches!(*w, "ref" | "out" | "in" | "params"))
+        .collect();
+    // `self: &Arc<Self>`, `this: Foo`.
+    if parts
+        .first()
+        .is_some_and(|first| first.ends_with(':') && matches!(first.trim_end_matches(':'), "self" | "this"))
+    {
+        return None;
+    }
+    let last = parts.last()?.trim_end_matches(':');
+    if matches!(last.trim_start_matches('&'), "self" | "cls" | "this")
+        && parts[..parts.len() - 1].iter().all(|w| matches!(*w, "&" | "&mut" | "mut"))
+    {
+        return None;
+    }
+    let text = fold(&parts.join(" "));
+    let text = text
+        .strip_prefix("this.")
+        .or_else(|| text.strip_prefix("super."))
+        .map_or(text.clone(), str::to_string);
+    Some(text)
+}
+
 /// One level of generic arguments is kept, deeper ones become `…`: `Task<PagedResult<…>>`.
 /// Arguments still longer than a few words become `…` too.
 fn fold(text: &str) -> String {
@@ -341,11 +389,11 @@ fn fold_at(text: &str, level: usize) -> String {
     out
 }
 
-fn cap(text: String) -> String {
-    if text.chars().count() <= MAX {
+fn cap_at(text: String, max: usize) -> String {
+    if text.chars().count() <= max {
         return text;
     }
-    let mut out: String = text.chars().take(MAX - 1).collect();
+    let mut out: String = text.chars().take(max - 1).collect();
     out.push('…');
     out
 }

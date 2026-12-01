@@ -1,4 +1,4 @@
-//! `stone rename`: a new id for a slug item (doc, plan, reference, architecture item), with every link to it
+//! `stone edit <id> --rename`: a new id for a slug item (doc, plan, reference, architecture item), with every link to it
 //! rewritten in the same write. A numbered item keeps its number for life (ADR-4).
 
 use carvestone_core::{IdScheme, ItemId, Ref, links};
@@ -269,7 +269,7 @@ impl Repo {
             }
             self.store.rename(lock, &old, &new).map_err(|e| {
                 EngineError::Invalid(format!(
-                    "{e}; links already use {new}; run `stone rename {old} {new}` again"
+                    "{e}; links already use {new}; run `stone edit {old} --rename {new}` again"
                 ))
             })?;
             self.sync_index(lock, |index| {

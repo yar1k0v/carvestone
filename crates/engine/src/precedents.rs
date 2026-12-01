@@ -1,5 +1,5 @@
-//! `stone precedents`: finished tasks that made the same kind of change as a task, a component or
-//! a role, so an agent can copy the pattern of a similar finished task (ADR-12).
+//! Precedents, the last section of `stone brief`: finished tasks that made the same kind of change as a
+//! task, a component or a role, so an agent can copy the pattern of a similar finished task (ADR-12).
 //!
 //! A task's files are the files of the commits whose `Refs` trailer names it. Each file has a
 //! component (the arch element that owns it), a role (test, entry point, else
@@ -146,7 +146,7 @@ impl Precedents {
 pub fn precedents(repo: &Repo, lookup: &Lookup) -> Result<Precedents, EngineError> {
     if lookup.task.is_none() && lookup.component.is_none() && lookup.role.is_none() {
         return Err(EngineError::Invalid(
-            "give a task, --component or --role, for example `stone precedents CS-12`".to_string(),
+            "give a task, a component or a role to look up precedents for".to_string(),
         ));
     }
     let snapshot = repo.snapshot()?;

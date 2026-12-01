@@ -310,5 +310,5 @@ impl Repo {
 
 /// What `stone check` says about a stale index.
 pub(crate) fn stale_message(stale: &[String]) -> String {
-    format!("the index is out of date for {}; run `stone index`", few(stale))
+    format!("the index is out of date for {}; run `stone check --fix`", few(stale))
 }

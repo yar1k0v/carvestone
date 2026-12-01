@@ -31,8 +31,8 @@ const TABLE: &[(&str, &str)] = &[
         "`stone get <id>`, `stone get <id>#<section>`",
     ),
     (
-        "Where a symbol is defined and used",
-        "`stone code find <name>`, `stone code uses <name>`",
+        "Where a name is defined and used, what a file declares",
+        "`stone code find <name>`, `stone code outline <file>`",
     ),
     (
         "Lessons from earlier sessions",
@@ -48,7 +48,7 @@ const TABLE: &[(&str, &str)] = &[
     ),
     (
         "A doc, plan, reference or architecture item with the wrong id",
-        "`stone rename <id> <new-id>` (rewrites the links to it)",
+        "`stone edit <id> --rename <new-id>` (rewrites the links to it)",
     ),
     (
         "Delete an item of any type",
@@ -58,9 +58,8 @@ const TABLE: &[(&str, &str)] = &[
         "Create, change or link an item",
         "`stone new <type> --title \"...\"`, `stone edit <id> --set key=value`, `stone link <from> <to>`",
     ),
-    ("The `Refs:` line for a commit", "`stone commit-msg`"),
     ("Is the store valid", "`stone check`"),
-    ("Two files share a number", "`stone renumber <path>`"),
+    ("Two files share a number", "`stone edit <path> --renumber`"),
     ("Look at it in the browser", "`stone serve --open`"),
 ];
 

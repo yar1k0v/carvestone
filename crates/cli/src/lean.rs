@@ -64,18 +64,12 @@ pub fn short_id(id: &str) -> String {
 /// How many leading words of a code hit's snippet are detail (`@L5`, `depth 2`, `in 7`) before the signature.
 #[derive(Clone, Copy)]
 pub enum Detail {
-    /// The snippet is the signature.
-    None,
-    /// `@L5 signature`, or `calls signature` on a path step.
-    One,
     /// `depth 2 signature` or `in 7 signature`.
     Two,
 }
 
 fn split_detail(snippet: &str, detail: Detail) -> (&str, &str) {
     let words = match detail {
-        Detail::None => 0,
-        Detail::One => 1,
         Detail::Two => 2,
     };
     let snippet = snippet.trim();

@@ -130,7 +130,7 @@ pub fn gaps(repo: &Repo) -> Result<Gaps, EngineError> {
                 GapKind::UnownedCode,
                 &path,
                 "code that no part of the design owns".into(),
-                "stone scan".into(),
+                "stone arch scan".into(),
             ));
         }
     }

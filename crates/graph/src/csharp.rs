@@ -75,6 +75,8 @@ pub(crate) fn extract_csharp(path: &str, src: &str) -> FileFacts {
         doc: None,
         line_start: 1,
         line_end: src.lines().count().max(1) as u32,
+        modifiers: Vec::new(),
+        test: false,
     });
     walk_decls(root, src, &[], Some(0), 0, &mut facts.decls);
 
@@ -84,6 +86,7 @@ pub(crate) fn extract_csharp(path: &str, src: &str) -> FileFacts {
     walk_sites(root, src, &facts.decls, &mut refs, &mut imports, &mut warnings, 0);
     facts.refs = refs;
     facts.imports = imports;
+    crate::regions::add_regions(&mut facts.decls, src, crate::regions::Marker::Directive);
     warnings.sort_by_key(|warning| warning.line);
     warnings.dedup_by_key(|warning| warning.line);
     facts.warnings.extend(warnings);
@@ -143,6 +146,11 @@ fn push(
     kind: DeclKind,
     parent: Option<usize>,
 ) -> usize {
+    let modifiers = if kind == DeclKind::Module {
+        Vec::new()
+    } else {
+        modifiers_of(node, src)
+    };
     decls.push(Decl {
         name: name.to_string(),
         qname,
@@ -152,6 +160,8 @@ fn push(
         doc: doc_above(node, src),
         line_start: line_of(node.start_position().row),
         line_end: line_of(node.end_position().row),
+        modifiers,
+        test: kind == DeclKind::Method && is_test(node, src),
     });
     decls.len() - 1
 }
@@ -170,6 +180,8 @@ fn push_members(node: Node, src: &str, parent: Option<usize>, decls: &mut Vec<De
             doc: doc_above(node, src),
             line_start: line_of(node.start_position().row),
             line_end: line_of(node.end_position().row),
+            modifiers: Vec::new(),
+            test: false,
         });
         return;
     }
@@ -180,6 +192,7 @@ fn push_members(node: Node, src: &str, parent: Option<usize>, decls: &mut Vec<De
     else {
         return;
     };
+    let modifiers = modifiers_of(node, src);
     let type_text = declaration
         .child_by_field_name("type")
         .map(|node| collapse(text(node, src)))
@@ -210,8 +223,87 @@ fn push_members(node: Node, src: &str, parent: Option<usize>, decls: &mut Vec<De
             doc: doc_above(node, src),
             line_start: line_of(node.start_position().row),
             line_end: line_of(node.end_position().row),
+            modifiers: modifiers.clone(),
+            test: false,
         });
     }
+}
+
+/// The modifiers the outline shows, in a fixed order: the access level (as written, or the C#
+/// default when none is written: private inside a class, struct or record, internal for a type
+/// of a namespace), then `static`, `const`, `abstract`, `override`. Public is never listed.
+fn modifiers_of(node: Node, src: &str) -> Vec<String> {
+    let mut written: Vec<&str> = Vec::new();
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if child.kind() == "modifier" {
+            written.push(text(child, src).trim());
+        }
+    }
+    let has = |word: &str| written.contains(&word);
+    let mut out: Vec<String> = Vec::new();
+    let mut access = ["private", "protected", "internal"].into_iter().filter(|w| has(w)).peekable();
+    if access.peek().is_none()
+        && !has("public")
+        && let Some(default) = default_access(node)
+    {
+        out.push(default.to_string());
+    }
+    out.extend(access.map(str::to_string));
+    out.extend(
+        ["static", "const", "abstract", "override"]
+            .into_iter()
+            .filter(|w| has(w))
+            .map(str::to_string),
+    );
+    out
+}
+
+/// The access C# gives a declaration that writes none, when it is not public.
+fn default_access(node: Node) -> Option<&'static str> {
+    // `void IFoo.Bar()` is reached through the interface.
+    let mut cursor = node.walk();
+    if node
+        .named_children(&mut cursor)
+        .any(|child| child.kind() == "explicit_interface_specifier")
+    {
+        return None;
+    }
+    let mut holder = node.parent()?;
+    if holder.kind() == "declaration_list" {
+        holder = holder.parent()?;
+    }
+    match holder.kind() {
+        "class_declaration" | "struct_declaration" | "record_declaration" | "record_struct_declaration" => {
+            Some("private")
+        }
+        "compilation_unit" | "namespace_declaration" | "file_scoped_namespace_declaration"
+            if TYPE_KINDS.contains(&node.kind()) =>
+        {
+            Some("internal")
+        }
+        _ => None,
+    }
+}
+
+/// A method carrying `[Fact]`, `[Theory]`, `[Test]` or `[TestMethod]`.
+fn is_test(node: Node, src: &str) -> bool {
+    let mut cursor = node.walk();
+    for list in node.named_children(&mut cursor).filter(|c| c.kind() == "attribute_list") {
+        let mut inner = list.walk();
+        for attribute in list.named_children(&mut inner).filter(|c| c.kind() == "attribute") {
+            let Some(name) = attribute.child_by_field_name("name") else {
+                continue;
+            };
+            let name = text(name, src).trim();
+            let name = name.rsplit('.').next().unwrap_or(name);
+            let name = name.strip_suffix("Attribute").unwrap_or(name);
+            if matches!(name, "Fact" | "Theory" | "Test" | "TestMethod") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn decl_name(node: Node, src: &str) -> String {

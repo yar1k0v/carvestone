@@ -29,11 +29,11 @@ The claim is the links between the parts. A task points at a code symbol, a doc 
 
 | Command | Answers |
 | --- | --- |
-| `stone why <path>[:line]` | Which commits, tasks, plans and decisions stand behind this code |
+| `stone history <path>[:line]` | Which commits, tasks, plans and decisions stand behind this code |
 | `stone history <id>` | How an item changed, with diffs |
-| `stone timeline` | What was done, decided and changed, newest first |
-| `stone precedents <id>` | Which finished tasks made the same kind of change |
-| `stone code impact <symbol>` | What may break, with the open tasks and docs on it |
+| `stone history` | What was done, decided and changed, newest first |
+| `stone brief <id>` | The task pack, with the finished tasks that made the same kind of change |
+| `stone code find <name>`, `stone code outline <file>` | Every occurrence of a name, and what a file declares |
 
 Commit trailers (`Refs: CS-12`, `Plan: plans/x`, `Decision: ADR-7`) tie commits to items. `stone commit-msg` prints them.
 
@@ -83,7 +83,7 @@ stone serve
 
 `stone instructions` prints the workflow guide. `stone instructions --write` adds it to `CLAUDE.md` or `AGENTS.md`.
 
-`stone init` offers a Claude Code SessionStart hook that prints `stone map` at the start of each session; `stone map --install-hook` adds it later.
+`stone init` offers a Claude Code SessionStart hook that prints `stone context` at the start of each session; `stone init --session-hook` adds it later.
 
 | Topic | Use |
 | --- | --- |
@@ -112,7 +112,7 @@ For a language with no parser, the SCIP index creates the files and symbols.
 
 ⚠ Go is proven on a small module only. Other SCIP languages are untested.
 
-`stone code native` adds exact edges for the five built-in languages, from their SDK indexers on `PATH`.
+`stone code native` (hidden from help) adds exact edges for the five built-in languages, from their SDK indexers on `PATH`.
 
 ## Architecture
 
@@ -122,7 +122,7 @@ Stone draws C4 levels 1 to 3 from the architecture items in `stone/arch/`. Agent
 - `stone arch gaps` lists what the design lacks, each with the command that fixes it.
 - `stone arch c4` prints a diagram as Mermaid text.
 - `stone arch hld` and `stone arch lld <container>` print the design.
-- `stone arch map` and `stone scan` propose code folders and draft components for an empty map.
+- `stone arch map` and `stone arch scan` propose code folders and draft components for an empty map.
 
 ⚠ A new project starts with an empty map. Stone checks only the links the build proves: imports, shared libraries and project references. It never calls a written run-time connection wrong.
 

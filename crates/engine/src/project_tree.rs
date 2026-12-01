@@ -1,4 +1,4 @@
-//! The route map of `stone map --tree`: the whole project as one indented tree, top first.
+//! The route map of `stone context --tree`: the whole project as one indented tree, top first.
 //!
 //! Business, product and feature docs sit at fixed depths 0, 1 and 2 (their `level`, not their
 //! links). Under each come the components it names and, for a feature, its open work grouped by

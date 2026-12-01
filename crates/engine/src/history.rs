@@ -195,19 +195,7 @@ fn file_history(repo: &Repo, snapshot: &Snapshot, input: &str, opts: &HistoryOpt
             name = before.unwrap_or(name);
             continue;
         }
-        entries.push(HistoryEntry {
-            sha: commit.sha.clone(),
-            date: commit.date.clone(),
-            author: commit.author.clone(),
-            subject: commit.subject.clone(),
-            refs: commit
-                .trailers
-                .iter()
-                .filter(|(k, _)| k.eq_ignore_ascii_case("refs"))
-                .map(|(_, v)| v.clone())
-                .collect(),
-            diff: opts.diff.then(|| cut(&patch)),
-        });
+        entries.push(entry_of(&commit, opts.diff.then(|| cut(&patch))));
         name = before.unwrap_or(name);
         if entries.len() == wanted {
             break;
@@ -219,6 +207,56 @@ fn file_history(repo: &Repo, snapshot: &Snapshot, input: &str, opts: &HistoryOpt
         older: total - read,
         filtered: anchor.is_some(),
     })
+}
+
+/// One commit's whole diff of the item's file, not cut; `sha` may be a prefix. A commit that did
+/// not touch the file (a task's code commit, say) gives no entry. An `#anchor` is ignored: the
+/// diff is of the whole file.
+pub fn commit_diff(repo: &Repo, input: &str, sha: &str) -> Result<History, EngineError> {
+    let snapshot = repo.snapshot()?;
+    let (entry, _) = snapshot.resolve(input)?;
+    let mut found = History {
+        id: snapshot.label(entry),
+        entries: Vec::new(),
+        older: 0,
+        filtered: true,
+    };
+    let sha = sha.trim();
+    let repos = repo.repos();
+    let (Some((one, inner)), false) = (repos.repo_of(&entry.path), sha.is_empty()) else {
+        return Ok(found);
+    };
+    let git = one.git();
+    let commits = git.file_log(&inner, true, ANCHOR_SCAN)?;
+    // The file's name in the commit being read; it changes going back past a rename.
+    let mut name = inner;
+    for commit in commits {
+        let before = renamed_from(&commit, &name);
+        if commit.sha.starts_with(sha) {
+            let paths: Vec<&str> = std::iter::once(name.as_str()).chain(before.as_deref()).collect();
+            let raw = git.show_diff(&commit.sha, &paths)?;
+            found.entries.push(entry_of(&commit, Some(hunks_of(&raw, before.as_deref()))));
+            break;
+        }
+        name = before.unwrap_or(name);
+    }
+    Ok(found)
+}
+
+fn entry_of(commit: &Commit, diff: Option<String>) -> HistoryEntry {
+    HistoryEntry {
+        sha: commit.sha.clone(),
+        date: commit.date.clone(),
+        author: commit.author.clone(),
+        subject: commit.subject.clone(),
+        refs: commit
+            .trailers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("refs"))
+            .map(|(_, v)| v.clone())
+            .collect(),
+        diff,
+    }
 }
 
 /// The path the commit renamed `name` from, when it did.

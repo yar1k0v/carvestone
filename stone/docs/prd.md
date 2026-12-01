@@ -112,7 +112,7 @@ Task rules, kept from Backlog.md where they work:
 - The definition of done lives in config.
 - One task fits one agent context and one PR.
 - Files never move; archive is a status.
-- New ids come from the highest id across branches plus one, under a lock; `check` and `renumber` handle collisions.
+- New ids come from the highest id across branches plus one, under a lock; `check` and `edit --renumber` handle collisions.
 - A task's changed files come from git (trailer commits plus the working diff), not from lists kept by hand.
 
 ## Search
@@ -194,7 +194,7 @@ status: stable
     - C#: a `static Main`; top-level statements.
     - TypeScript and JavaScript: the files a `package.json` `bin` or `main` names (a build folder such as `dist/` maps to `src/`); a file that calls `listen` or `createServer` at file level.
     - Python: a file with an `if __name__ == "__main__":` guard.
-  - `stone scan` drafts list the detected entries of their files in `entry`.
+  - `stone arch scan` drafts list the detected entries of their files in `entry`.
 - **Described links:** an optional `## Uses` section says what the element does with each element in `uses`, one bullet per target: `- [[arch/freightline/timescale]]: Stores gate events`.
   - The text is a verb phrase of two to five words; `stone check` warns about a bullet whose target `uses` does not list, and about a description of more than eight words. Several reasons for one target are joined with `;`, each part within the limit.
   - `stone code explain` and the architecture map's JSON (`description` on a `uses` edge) carry the phrase.
@@ -214,9 +214,9 @@ status: stable
 ## Git and history
 
 - **Commit links:** trailers tie commits to tasks, plans and decisions. `stone commit-msg` prints the trailer for the active task, and an opt-in hook checks for one.
-- **From code to plan:** `stone why <path>[:line]` shows the commits behind the lines, the tasks and plans they reference, the owning component, and its docs and decisions.
+- **From code to plan:** `stone history <path>[:line]` shows the commits behind the lines, the tasks and plans they reference, the owning component, and its docs and decisions.
 - **Versions:** `stone history <id>` shows an item's git history with diffs.
-- **When:** `stone timeline [--since] [--component]` lists tasks done, decisions taken, docs changed and commits, newest first.
+- **When:** `stone history [--since] [--component]` lists tasks done, decisions taken, docs changed and commits, newest first.
 - **Trust:**
   - `generated` says who wrote an item, and `verified` that someone confirmed it (a human, or an agent that checked it against current code).
   - Items are flagged as possibly stale when the code under their components changed many commits ago, or `stale_after` passed.
@@ -236,9 +236,9 @@ status: stable
 | `stone code find / outline / uses / deps / impact / path / explain / entries / native` | Code graph |
 | `stone config add-code-root / add-scip-index` | Change `stone/config.yml` without editing the file |
 | `stone arch hld / lld / c4 / connect / gaps` | Design views, C4 diagrams, written connections, what the design lacks |
-| `stone map` / `stone scan` | Propose service folders; propose drafts from the graph |
-| `stone why <path>[:line]` / `history <id>` / `timeline` | Git and history |
-| `stone check` / `renumber` | Validation; CI runs `check` |
+| `stone arch map` / `stone arch scan` | Propose service folders; propose drafts from the graph |
+| `stone history [<path>[:line]|<id>]` | Git and history |
+| `stone check` / `edit --renumber` | Validation; CI runs `check` |
 | `stone mcp` | Optional read-only MCP server (stdio) |
 | `stone serve` | Web UI + HTTP API + watcher |
 
@@ -292,7 +292,7 @@ cli, mcp, server  ->  engine  ->  core, store, index, graph, git
 1. **M-1 Store and CLI.** All item types, OKF-profile frontmatter, ids, lock, CRUD, links, `check`, CI.
 2. **M-2 Search.** Section units, BM25 with link boost, `--budget`, `get #section`, backlinks; query-set benchmark.
 3. **M-3 Code graph and architecture.** tree-sitter graph for 4 languages, exact/inferred edges, modules, `code` queries, symbols in search, ownership, graph-backed architecture with drift and drafts.
-4. **M-4 Git and history.** Trailers, `why`, `history`, `timeline`, changed files from git, staleness.
+4. **M-4 Git and history.** Trailers, `history`, changed files from git, staleness.
 5. **M-5 Agents.** MCP server, workflow guides, `instructions` pointing at Docs MCP for libraries.
 6. **M-6 Web UI.** Docs site, board, plans, search, item pages, architecture map, graph explorer, editing.
 7. **M-7 Importers (cut, ADR-16).** Backlog.md and Groma.md, then switch Freightline over.
@@ -308,6 +308,6 @@ Dogfood: this repo from M-1. Freightline is the search benchmark in M-2, the cod
 | Name-based call edges are wrong | `exact` vs `inferred` on every edge; IDE "find usages" sample as the bar |
 | tree-sitter resolution per language is a lot of work | Four languages first; plugin grammars later; imports before calls |
 | Search returns the wrong sections | Query-set benchmark in CI, link boost |
-| Commits without trailers | `commit-msg` helper and hook; `why` falls back to blame → component → open tasks |
+| Commits without trailers | `commit-msg` helper and hook; `history <path>` falls back to blame → component → open tasks |
 | Scanner overwrites curated architecture | It writes drafts and its own fields only; idempotency test |
 | OKF spec changes | Profile in one place; unknown keys kept |

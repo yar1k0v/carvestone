@@ -50,6 +50,8 @@ pub(crate) fn extract_rust(path: &str, src: &str) -> FileFacts {
             doc: None,
             line_start: 1,
             line_end: src.lines().count().max(1) as u32,
+            modifiers: Vec::new(),
+            test: false,
         }],
         refs: Vec::new(),
     };
@@ -242,8 +244,71 @@ fn push(
         doc: doc_above(node, src),
         line_start: line_of(node.start_position().row),
         line_end: line_of(node.end_position().row),
+        modifiers: modifiers_of(node, src),
+        test: node.kind() == "function_item" && is_test(node, src),
     });
     out.decls.len() - 1
+}
+
+/// The modifiers the outline shows: `private` for an item that writes no `pub` (a variant and a
+/// member of a trait or a trait impl are as open as their owner), `internal` for `pub(crate)` and
+/// `pub(super)`, then `static` or `const` for those items. A plain `pub` lists nothing.
+fn modifiers_of(node: Node, src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cursor = node.walk();
+    let visibility = node
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == "visibility_modifier");
+    match visibility.map(|v| text(v, src).trim()) {
+        Some("pub") => {}
+        Some(written) if written.contains("self") => out.push("private".to_string()),
+        Some(_) => out.push("internal".to_string()),
+        None if node.kind() == "macro_definition" || in_open_owner(node) => {}
+        None => out.push("private".to_string()),
+    }
+    match node.kind() {
+        "static_item" => out.push("static".to_string()),
+        "const_item" => out.push("const".to_string()),
+        _ => {}
+    }
+    out
+}
+
+/// True inside an enum, a trait or a trait impl, whose items take their owner's visibility.
+fn in_open_owner(node: Node) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "enum_variant_list" => true,
+        "declaration_list" => parent
+            .parent()
+            .is_some_and(|owner| owner.kind() == "trait_item" || owner.child_by_field_name("trait").is_some()),
+        _ => false,
+    }
+}
+
+/// A function under `#[test]` or `#[tokio::test]`: an attribute whose path ends in `test`.
+fn is_test(node: Node, src: &str) -> bool {
+    let mut current = node;
+    while let Some(prev) = current.prev_sibling() {
+        match prev.kind() {
+            "attribute_item" => {
+                let attr = text(prev, src).trim();
+                let path = attr
+                    .strip_prefix("#[")
+                    .map(|rest| rest.split(['(', ']', '=', ' ']).next().unwrap_or(""))
+                    .unwrap_or("");
+                if path.rsplit("::").next() == Some("test") {
+                    return true;
+                }
+            }
+            "line_comment" | "block_comment" => {}
+            _ => break,
+        }
+        current = prev;
+    }
+    false
 }
 
 fn push_variants(node: Node, src: &str, owner: usize, out: &mut Sink) {

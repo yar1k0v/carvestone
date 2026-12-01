@@ -1,4 +1,4 @@
-//! `stone scan`: draft components for modules whose files no curated element owns.
+//! `stone arch scan`: draft components for modules whose files no curated element owns.
 //!
 //! Drafts live in `stone/arch/scan/`. `.stone/scan-state.json` holds the blake3 of
 //! the text scan last wrote to each one; a draft whose text no longer hashes to
@@ -227,7 +227,7 @@ impl Subject {
             title: format!("{}: {}", module.project, module.label),
             stem: format!("{}-{}-{h6}", slug(&module.project), slug(&module.label)),
             summary: format!(
-                "Draft from `stone scan`: {} files under `{}` in project {}. Say what they are for, curate `code`, `entry` and `uses`, then change the status.",
+                "Draft from `stone arch scan`: {} files under `{}` in project {}. Say what they are for, curate `code`, `entry` and `uses`, then change the status.",
                 unowned.len(),
                 module.label,
                 module.project
@@ -248,7 +248,7 @@ impl Subject {
             title: dir.rsplit('/').next().unwrap_or(dir).to_string(),
             stem: slug(dir),
             summary: format!(
-                "Draft from `stone scan`: {} files under `{dir}/` that no component owns yet (scripts, config, files stone cannot parse). Say what they are for, then change the status.",
+                "Draft from `stone arch scan`: {} files under `{dir}/` that no component owns yet (scripts, config, files stone cannot parse). Say what they are for, then change the status.",
                 files.len()
             ),
             code,
@@ -262,7 +262,7 @@ impl Subject {
             title: dir.rsplit('/').next().unwrap_or(dir).to_string(),
             stem: slug(dir),
             summary: format!(
-                "Draft from `stone scan`: {} files under `{dir}/`, a project no component owns yet. Say what it is for, split it into components when it is big, curate `entry` and `uses`, then change the status.",
+                "Draft from `stone arch scan`: {} files under `{dir}/`, a project no component owns yet. Say what it is for, split it into components when it is big, curate `entry` and `uses`, then change the status.",
                 files.len()
             ),
             code: vec![format!("{dir}/**")],

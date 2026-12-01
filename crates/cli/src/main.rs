@@ -18,9 +18,9 @@ use carvestone_engine::answer;
 use carvestone_engine::arch_c4 as c4;
 use carvestone_engine::brief;
 use carvestone_engine::changed_files::changed_files_block;
-use carvestone_engine::code::{self, CodeQuery, CodeResult, Outline};
-use carvestone_engine::code_entries::{self, Entries};
-use carvestone_engine::code_graph::{self, Explain, Impact, PathResult};
+use carvestone_engine::code::{self, CodeQuery, FindResult, Outline};
+use carvestone_engine::code_find::Occurrence;
+use carvestone_engine::code_graph::Explain;
 use carvestone_engine::code_native::{self, IndexerRun, LangSetup, NativeQuery, NativeReport, NativeStep};
 use carvestone_engine::commit_msg::{self, HookState, UninstallState};
 use carvestone_engine::context;
@@ -35,7 +35,6 @@ use carvestone_engine::memory::{self, NewMemory};
 use carvestone_engine::memory_recall::{self, Recall, RecallQuery, Recalled};
 use carvestone_engine::merge;
 use carvestone_engine::migrate::Migrated;
-use carvestone_engine::precedents::{self, Lookup, Precedents};
 use carvestone_engine::prefetch::PREFETCH_BUDGET;
 use carvestone_engine::project_map::ProjectMap;
 use carvestone_engine::project_tree::render_tree;
@@ -63,7 +62,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     name = "stone",
     version = concat!(env!("CARGO_PKG_VERSION"), env!("STONE_BUILD")),
     about = "Planning and knowledge store for humans and AI agents",
-    after_help = "For agents: context, brief, get, search and code to read; new, edit and link to write; remember and recall for memory; skills install for harness skills. The other commands are for people."
+    after_help = "For agents: context, brief, get, search and code to read; new, edit and link to write; remember and recall for memory; skills install for harness skills. The other commands are for people; `stone --help --all` lists every command."
 )]
 struct Cli {
     /// Repository root (default: STONE_ROOT, else discovered from the current directory).
@@ -94,6 +93,9 @@ enum Command {
         /// List every parse error in the code, one per line, instead of checking the store.
         #[arg(long)]
         syntax: bool,
+        /// Rewrite `stone/index.md` first when it is out of date.
+        #[arg(long)]
+        fix: bool,
     },
     /// Print an item, or one section with `<id>#<anchor>`.
     Get {
@@ -110,53 +112,36 @@ enum Command {
         #[arg(long)]
         budget: Option<usize>,
     },
-    /// A question or an item id walked top-down: business, product, feature, spec, architecture, decisions, work and code, with what is missing and the next commands.
+    /// Where to start. With no argument, the project at the start of a session: components with code and entry points, tasks in review, the next ready tasks, milestone progress and git state; --tree prints the whole project as one tree, top first. With a question or an item id, that walked top-down: business, product, feature, spec, architecture, decisions, work and code, with what is missing and the next commands.
     Context {
-        /// A plain question, or a doc, plan, task, decision or architecture id to start from.
-        question: String,
-        /// About this many tokens: 500, 2000 or 8000 tiers; default STONE_BUDGET, else 1000.
+        /// A plain question, or a doc, plan, task, decision or architecture id to start from; leave out for the project map.
+        question: Option<String>,
+        /// With a question: about this many tokens (500, 2000 or 8000 tiers; default STONE_BUDGET, else 1000). Without: cut the map to about this many tokens (only the component lines shrink; with --tree, the deepest lines go first).
         #[arg(long)]
         budget: Option<usize>,
+        /// Print the project as one tree, top first: business, product and feature docs with their components and open work, then the parts no doc claims.
+        #[arg(long, conflicts_with = "question")]
+        tree: bool,
+        /// Leave out the prefetched brief of the likely next task (in progress, else in review, else ready); only for the map and the tree.
+        #[arg(long, conflicts_with = "question")]
+        no_prefetch: bool,
     },
     /// List items.
     List(ListArgs),
     /// Find sections by words: `<id>#<anchor>  L<lines>  <type>  <snippet>` per hit.
     Search(SearchArgs),
-    /// Query the code graph: symbols, uses, dependencies, impact, paths.
+    /// Find a name in the code, or outline a file.
     Code {
         #[command(subcommand)]
         command: CodeCommand,
-    },
-    /// The project at the start of a session: components with code and entry points, tasks in review, the next ready tasks, milestone progress and git state; --tree prints the whole project as one tree, top first.
-    Map {
-        /// Cut the map to about this many tokens; only the component lines shrink (with --tree, the deepest lines go first).
-        #[arg(long)]
-        budget: Option<usize>,
-        /// Print the project as one tree, top first: business, product and feature docs with their components and open work, then the parts no doc claims.
-        #[arg(long, conflicts_with = "install_hook")]
-        tree: bool,
-        /// Add the opt-in Claude Code SessionStart hook (`stone hook claude-code session-start`: the map and memory rules) to .claude/settings.json.
-        #[arg(long)]
-        install_hook: bool,
-        /// Leave out the prefetched brief of the likely next task (in progress, else in review, else ready).
-        #[arg(long)]
-        no_prefetch: bool,
     },
     /// The design of the product: `hld` for the whole, `lld <container>` for one container.
     Arch {
         #[command(subcommand)]
         command: ArchCommand,
     },
-    /// Write draft components under stone/arch/scan/ for code no component owns yet.
-    Scan {
-        /// Print each draft with new, changed or unchanged and write nothing.
-        #[arg(long)]
-        dry_run: bool,
-        /// Delete drafts whose files are now owned by another component.
-        #[arg(long)]
-        prune: bool,
-    },
     /// Print the trailers for the task in progress, or manage the commit-msg hook.
+    #[command(hide = true)]
     CommitMsg {
         /// The task to name instead of the only one in progress.
         #[arg(long)]
@@ -172,6 +157,7 @@ enum Command {
         check: Option<PathBuf>,
     },
     /// Merge two versions of a stone item by paragraph and field; the git merge driver (`%O %A %B %P`).
+    #[command(hide = true)]
     MergeFile {
         /// The common ancestor.
         base: PathBuf,
@@ -183,6 +169,7 @@ enum Command {
         path: String,
     },
     /// Settle every merge conflict of one file under stone/ by keeping one side.
+    #[command(hide = true)]
     Resolve {
         /// The file, such as stone/tasks/CS-7.md.
         path: String,
@@ -190,65 +177,31 @@ enum Command {
         #[arg(long, value_enum)]
         take: TakeSide,
     },
-    /// Explain a file or line: the commits, tasks, plans and decisions behind it.
-    Why {
-        /// `path` or `path:line`.
-        target: String,
-        /// Cut the answer to about this many tokens.
-        #[arg(long)]
-        budget: Option<usize>,
-    },
-    /// Finished tasks that made the same kind of change as a task, a component or a role.
-    Precedents {
-        /// The task to find precedents for.
-        #[arg(required_unless_present_any = ["component", "role"], conflicts_with_all = ["component", "role"])]
-        task: Option<String>,
-        /// Look up a component (an architecture id) instead of a task.
-        #[arg(long)]
-        component: Option<String>,
-        /// Look up a role instead of a task: entry point, test, or a symbol kind.
-        #[arg(long)]
-        role: Option<String>,
-        /// Most precedents to show.
-        #[arg(long, default_value_t = precedents::DEFAULT_LIMIT)]
-        limit: usize,
-        /// Cut the answer to about this many tokens.
-        #[arg(long)]
-        budget: Option<usize>,
-    },
-    /// The commits that touched an item (or one section, `<id>#<anchor>`), newest first, with their diffs.
+    /// With no target, commits, finished tasks, accepted decisions and doc edits, newest first. A file or `path:line` explains it: the commits, tasks, plans and decisions behind it. An item or one section (`<id>#<anchor>`) lists the commits that touched it, newest first, with their diffs.
     History {
-        id: String,
-        /// Most commits to show.
-        #[arg(long, default_value_t = 10)]
-        limit: usize,
-        /// Leave the diffs out.
+        /// An item id, `<id>#<anchor>`, a file path or `path:line`; leave out for the timeline.
+        target: Option<String>,
+        /// Most commits (item) or events (timeline) to show; default 10 for an item, 30 for the timeline.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Item history: leave the diffs out.
         #[arg(long)]
         no_diff: bool,
         /// Cut the answer to about this many tokens (chars / 4); whole lines, first lines kept.
         #[arg(long)]
         budget: Option<usize>,
-    },
-    /// Commits, finished tasks, accepted decisions and doc edits, newest first.
-    Timeline {
-        /// Oldest day to show: YYYY-MM-DD or Nd (N days back).
+        /// Timeline: oldest day to show: YYYY-MM-DD or Nd (N days back).
         #[arg(long)]
         since: Option<String>,
-        /// Newest day to show: YYYY-MM-DD or Nd.
+        /// Timeline: newest day to show: YYYY-MM-DD or Nd.
         #[arg(long)]
         until: Option<String>,
-        /// Only events under this component's code or items that list it.
+        /// Timeline: only events under this component's code or items that list it.
         #[arg(long)]
         component: Option<String>,
-        /// commit, task_done, decision or doc; repeat for more.
+        /// Timeline: commit, task_done, decision or doc; repeat for more.
         #[arg(long = "kind")]
         kinds: Vec<String>,
-        /// Most events to show.
-        #[arg(long, default_value_t = 30)]
-        limit: usize,
-        /// Cut the answer to about this many tokens (chars / 4); whole lines, first lines kept.
-        #[arg(long)]
-        budget: Option<usize>,
     },
     /// The user's project list (~/.stone/projects.yml) that `stone serve` switches between: add, list, remove.
     Project {
@@ -272,7 +225,7 @@ enum Command {
     },
     /// Create an item.
     New(NewArgs),
-    /// Change fields or sections of an item.
+    /// Change fields or sections of an item, or rename or renumber it with --rename or --renumber.
     Edit(EditArgs),
     /// Add targets to an item's links. With `<doc>#<section>/<n>`, `<doc>#/<n>` (before the first
     /// heading), `<doc>#<section>` (its only paragraph) or `<doc>#^<id>`, the link starts from one
@@ -287,13 +240,8 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Write stone/index.md: one line per item with its description.
-    Index {
-        /// Print the resulting file and write nothing.
-        #[arg(long)]
-        dry_run: bool,
-    },
     /// Write a one-way copy of the store where every relation is a standard markdown link (OKF).
+    #[command(hide = true)]
     Export {
         /// The folder to write; it must be new or empty and outside the store.
         #[arg(long, value_name = "FOLDER", required = true)]
@@ -309,24 +257,6 @@ enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
-    /// Give a numbered item the next free number and update the links to it.
-    Renumber {
-        /// File to renumber, such as stone/tasks/CS-07.md.
-        path: String,
-        /// Print what would change and write nothing.
-        #[arg(long)]
-        dry_run: bool,
-    },
-    /// Give a doc, plan, reference or architecture item a new id and point every link to it at the new id.
-    Rename {
-        /// Id of the item, such as docs/old-name.
-        id: String,
-        /// The new id in the same folder, such as docs/new-name.
-        new_id: String,
-        /// Print what would change and write nothing.
-        #[arg(long)]
-        dry_run: bool,
-    },
     /// Delete an item of any type; refused while another item links to it (and while a commit names a task).
     Delete {
         id: String,
@@ -338,6 +268,7 @@ enum Command {
         dry_run: bool,
     },
     /// Rewrite an older store into the current format: doc, plan and reference become `type: document` with the old type in `kind`; ids and folders stay.
+    #[command(hide = true)]
     Migrate {
         /// List the files that would change and write nothing.
         #[arg(long)]
@@ -438,9 +369,11 @@ enum Command {
         command: SkillsCommand,
     },
     /// Answer an optional harness hook: `stone hook <harness> <event>` reads the hook JSON on stdin and prints context, or nothing; it never blocks.
+    ///
+    /// With no arguments: advise a Claude Code PreToolUse call on Read or Grep: print a note naming the stone command that answers it, or nothing.
     Hook {
         #[command(subcommand)]
-        command: HookCommand,
+        command: Option<HookCommand>,
     },
 }
 
@@ -683,6 +616,12 @@ struct EditArgs {
     /// Replace the section although it holds sub-sections the new text does not carry.
     #[arg(long, requires = "section")]
     replace_nested: bool,
+    /// Give a doc, plan, reference or architecture item this new id in its folder and point every link to it at the new id. Not combined with field or section edits.
+    #[arg(long, value_name = "NEW_ID", conflicts_with_all = ["renumber", "set", "unset", "section", "text", "remove_section", "check_ac", "note", "replace_nested", "force", "verify", "by"])]
+    rename: Option<String>,
+    /// Give a numbered item (task, milestone, decision) the next free number and update the links to it; <id> may be a store path such as stone/tasks/CS-07.md. Not combined with field or section edits.
+    #[arg(long, conflicts_with_all = ["set", "unset", "section", "text", "remove_section", "check_ac", "note", "replace_nested", "force", "verify", "by"])]
+    renumber: bool,
     /// Print the resulting file and write nothing.
     #[arg(long)]
     dry_run: bool,
@@ -806,6 +745,15 @@ enum ArchCommand {
         #[arg(long)]
         budget: Option<usize>,
     },
+    /// Write draft components under stone/arch/scan/ for code no component owns yet.
+    Scan {
+        /// Print each draft with new, changed or unchanged and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Delete drafts whose files are now owned by another component.
+        #[arg(long)]
+        prune: bool,
+    },
     /// Write one connection: the part it starts at, the part it reaches, and what it does.
     Connect {
         /// The part the connection starts at, such as arch/api.
@@ -826,10 +774,15 @@ enum ArchCommand {
 
 #[derive(Subcommand)]
 enum CodeCommand {
-    /// Symbols by qualified name, exact name or prefix.
+    /// Every textual occurrence of a name or of words, labelled (definition, call, reference, test,
+    /// string, comment, doc) and grouped. Text level: a call is a call of something with this name.
     Find {
+        /// A name (a whole word; `fleet_snapshot` is `FleetSnapshot`), a qualified name, or words.
         name: String,
-        /// Only symbols of this kind (type, method, function, member, module, file, project);
+        /// List the doc lines too, not a count of the doc files.
+        #[arg(long)]
+        docs: bool,
+        /// Only the definitions of this kind (type, method, function, member, module, file, project);
         /// class, interface, record, struct and enum mean type, field means member, and a C#
         /// property is a method.
         #[arg(long)]
@@ -850,50 +803,8 @@ enum CodeCommand {
         #[arg(long)]
         budget: Option<usize>,
     },
-    /// Who calls, imports, inherits or references a symbol or file.
-    Uses {
-        /// A qualified name, a unique name, a file path or path:line.
-        target: String,
-        #[command(flatten)]
-        opts: CodeOpts,
-    },
-    /// What a symbol or file imports and calls.
-    Deps {
-        target: String,
-        #[command(flatten)]
-        opts: CodeOpts,
-    },
-    /// Everything that depends on a symbol or file, transitively, with the components, tasks and docs it touches.
-    Impact {
-        target: String,
-        /// How many hops to follow (default 3).
-        #[arg(long)]
-        depth: Option<usize>,
-        #[command(flatten)]
-        opts: CodeOpts,
-    },
-    /// The shortest chain of edges between two symbols or files.
-    Path {
-        from: String,
-        to: String,
-        #[command(flatten)]
-        opts: CodeOpts,
-    },
-    /// A component: entry points, files, key symbols, dependencies, tasks and docs.
-    Explain {
-        /// A component id such as arch/core.
-        target: String,
-        #[command(flatten)]
-        opts: CodeOpts,
-    },
-    /// Where execution starts: declared and detected entry points per component.
-    Entries {
-        /// A component id such as arch/core; every component when left out.
-        target: Option<String>,
-        #[command(flatten)]
-        opts: CodeOpts,
-    },
     /// Exact edges from the language SDKs' SCIP indexers (rust-analyzer, scip-typescript, scip-dotnet, scip-python, scip-dart).
+    #[command(hide = true)]
     Native {
         /// Read this SCIP index instead of running the indexers found on PATH. Repeat for several.
         #[arg(long = "index", value_name = "FILE")]
@@ -925,15 +836,8 @@ struct CodeOpts {
 impl CodeCommand {
     /// The engine query. Text output counts its own cost, so only `--json` hands the budget on.
     fn query(&self, json: bool) -> CodeQuery {
-        let all = String::new();
         let (target, to, depth, kind, opts) = match self {
-            CodeCommand::Find { name, kind, opts } => (name, None, None, kind.clone(), opts),
-            CodeCommand::Entries { target, opts } => (target.as_ref().unwrap_or(&all), None, None, None, opts),
-            CodeCommand::Uses { target, opts }
-            | CodeCommand::Deps { target, opts }
-            | CodeCommand::Explain { target, opts } => (target, None, None, None, opts),
-            CodeCommand::Impact { target, depth, opts } => (target, None, *depth, None, opts),
-            CodeCommand::Path { from, to, opts } => (from, Some(to.clone()), None, None, opts),
+            CodeCommand::Find { name, kind, opts, .. } => (name, None, None, kind.clone(), opts),
             CodeCommand::Native { .. } => return CodeQuery::default(),
             CodeCommand::Outline { target, limit, .. } => {
                 return CodeQuery {
@@ -948,6 +852,7 @@ impl CodeCommand {
             to,
             depth,
             kind,
+            docs: matches!(self, CodeCommand::Find { docs: true, .. }),
             exact_only: opts.exact,
             limit: opts.limit,
             budget: if json { opts.budget } else { None },
@@ -956,13 +861,7 @@ impl CodeCommand {
 
     fn budget(&self) -> Option<usize> {
         match self {
-            CodeCommand::Find { opts, .. }
-            | CodeCommand::Uses { opts, .. }
-            | CodeCommand::Deps { opts, .. }
-            | CodeCommand::Impact { opts, .. }
-            | CodeCommand::Path { opts, .. }
-            | CodeCommand::Entries { opts, .. }
-            | CodeCommand::Explain { opts, .. } => opts.budget,
+            CodeCommand::Find { opts, .. } => opts.budget,
             CodeCommand::Outline { budget, .. } => *budget,
             CodeCommand::Native { .. } => None,
         }
@@ -973,24 +872,8 @@ fn run_code(repo: &Repo, command: &CodeCommand, json: bool) -> anyhow::Result<St
     let q = command.query(json);
     let budget = command.budget();
     Ok(match command {
-        CodeCommand::Find { .. } => render_code(&code::find(repo, &q)?, json, Detail::None, budget)?,
+        CodeCommand::Find { .. } => render_find(&code::find(repo, &q)?, json, budget)?,
         CodeCommand::Outline { full, .. } => render_outline(&code::outline(repo, &q)?, json, *full, budget)?,
-        CodeCommand::Uses { .. } => linked_or_none(
-            code::uses(repo, &q)?,
-            |name| format!("nothing uses {name}"),
-            json,
-            budget,
-        )?,
-        CodeCommand::Deps { .. } => linked_or_none(
-            code::deps(repo, &q)?,
-            |name| format!("{name} depends on nothing"),
-            json,
-            budget,
-        )?,
-        CodeCommand::Impact { .. } => render_impact(&code_graph::impact(repo, &q)?, json, budget)?,
-        CodeCommand::Path { .. } => render_path(&code_graph::path(repo, &q)?, json, budget)?,
-        CodeCommand::Explain { .. } => render_explain(&code_graph::explain(repo, &q)?, json, budget)?,
-        CodeCommand::Entries { .. } => render_entries(&code_entries::entries(repo, &q)?, json, budget)?,
         CodeCommand::Native {
             index,
             timeout,
@@ -1093,7 +976,23 @@ fn refresh_native_in_background(repo: &Repo) {
     }
 }
 
+/// `stone --help --all` (or `-h --all`) prints the help with the hidden commands, for people.
+fn show_all_help() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    args.len() == 2 && args.iter().any(|a| a == "--all") && args.iter().any(|a| a == "--help" || a == "-h")
+}
+
 fn main() -> ExitCode {
+    if show_all_help() {
+        use clap::CommandFactory;
+        let mut cmd = Cli::command();
+        let names: Vec<String> = cmd.get_subcommands().map(|c| c.get_name().to_string()).collect();
+        for name in names {
+            cmd = cmd.mut_subcommand(name, |c| c.hide(false));
+        }
+        let _ = cmd.print_help();
+        return ExitCode::SUCCESS;
+    }
     let cli = Cli::parse();
     match run(cli) {
         Ok(code) => code,
@@ -1240,7 +1139,18 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             };
             runtime.block_on(carvestone_server::serve(repo, opts))?;
         }
-        Command::Check { strict, syntax } => {
+        Command::Check { strict, syntax, fix } => {
+            if fix && !syntax {
+                let written = repo.write_index(false)?;
+                if written.changed {
+                    // Keep `--json` output parseable: the note goes to stderr there.
+                    if cli.json {
+                        eprintln!("updated stone/index.md");
+                    } else {
+                        println!("updated stone/index.md");
+                    }
+                }
+            }
             let problems = if syntax { repo.syntax_sites()? } else { repo.check()? };
             print!("{}", render_problems(&problems, cli.json)?);
             if problems.iter().any(|p| strict || p.severity == Severity::Error) {
@@ -1260,7 +1170,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 print!("{}", tiers::fit(&found.parts, budget).text);
             }
         }
-        Command::Context { question, budget } => {
+        Command::Context {
+            question: Some(question),
+            budget,
+            ..
+        } => {
             let found = context::context(&repo, &question)?;
             if cli.json {
                 print!("{}", pretty(&found)?);
@@ -1337,13 +1251,13 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
         Command::Code { command } => print!("{}", run_code(&repo, &command, cli.json)?),
-        Command::Map {
+        Command::Context {
+            question: None,
             budget,
             tree,
-            install_hook,
             no_prefetch,
         } => {
-            let wants_prefetch = !install_hook && !cli.json && !no_prefetch;
+            let wants_prefetch = !cli.json && !no_prefetch;
             // A given budget is shared: three fifths for the map, the rest for the prefetched brief;
             // the map gets all of it when nothing is prefetched.
             let (map_budget, prefetch_budget) = match budget {
@@ -1352,9 +1266,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 None => (MAP_CAP, PREFETCH_BUDGET),
             };
             let whole = budget.unwrap_or(MAP_CAP);
-            if install_hook {
-                print!("{}", run_map_hook(&repo, cli.json)?);
-            } else if tree {
+            if tree {
                 let tree = repo.project_tree()?;
                 if cli.json {
                     print!("{}", pretty(&tree)?);
@@ -1420,6 +1332,18 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             };
             show(&written, Shown::Created, dry_run, cli.json)?;
         }
+        Command::Edit(args) if args.rename.is_some() || args.renumber => {
+            if let Some(new_id) = &args.rename {
+                let done = repo.rename_item(&args.id, new_id, args.dry_run)?;
+                print!("{}", render_renamed(&done, args.dry_run, cli.json)?);
+            } else {
+                let done = repo.renumber(&args.id, args.dry_run)?;
+                for warning in &done.warnings {
+                    eprintln!("warning: {warning}");
+                }
+                print!("{}", render_renumbered(&done, args.dry_run, cli.json)?);
+            }
+        }
         Command::Edit(args) => {
             let section = match args.section {
                 Some(name) => {
@@ -1462,18 +1386,6 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Link { from, to, dry_run } => {
             show(&repo.link(&from, &to, dry_run)?, Shown::Edited, dry_run, cli.json)?;
-        }
-        Command::Index { dry_run } => {
-            let written = repo.write_index(dry_run)?;
-            if cli.json {
-                println!("{}", serde_json::to_string_pretty(&written)?);
-            } else if dry_run {
-                print!("{}", with_newline(written.text));
-            } else if written.changed {
-                println!("updated stone/index.md");
-            } else {
-                println!("no change: stone/index.md is up to date");
-            }
         }
         Command::Export { okf } => {
             let exported = repo.export_okf(&okf)?;
@@ -1605,17 +1517,6 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 println!("resolved {n} conflicts in {path}");
             }
         }
-        Command::Renumber { path, dry_run } => {
-            let done = repo.renumber(&path, dry_run)?;
-            for warning in &done.warnings {
-                eprintln!("warning: {warning}");
-            }
-            print!("{}", render_renumbered(&done, dry_run, cli.json)?);
-        }
-        Command::Rename { id, new_id, dry_run } => {
-            let done = repo.rename_item(&id, &new_id, dry_run)?;
-            print!("{}", render_renamed(&done, dry_run, cli.json)?);
-        }
         Command::Delete { id, force, dry_run } => {
             let done = repo.delete_item(&id, dry_run, force)?;
             print!("{}", render_removed(&done, dry_run, cli.json)?);
@@ -1623,10 +1524,6 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Migrate { dry_run } => {
             let done = repo.migrate(dry_run)?;
             print!("{}", render_migrated(&done, dry_run, cli.json)?);
-        }
-        Command::Scan { dry_run, prune } => {
-            let report = scan(&repo, &ScanOpts { dry_run, prune })?;
-            print!("{}", render_scan(&report, dry_run, cli.json)?);
         }
         Command::CommitMsg {
             task,
@@ -1637,67 +1534,56 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             "{}",
             run_commit_msg(&repo, task.as_deref(), install_hook, uninstall_hook, cli.json)?
         ),
-        Command::Why { target, budget } => {
-            let (path, line) = why::parse_target(&target);
-            print!("{}", render_why(&why::why(&repo, &path, line, budget)?, cli.json)?);
-        }
-        Command::Precedents {
-            task,
-            component,
-            role,
-            limit,
-            budget,
-        } => {
-            let lookup = Lookup {
-                task,
-                component,
-                role,
-                limit: Some(limit),
-                budget,
-            };
-            let found = precedents::precedents(&repo, &lookup)?;
-            print!("{}", render_precedents(&found, cli.json)?);
-        }
         Command::History {
-            id,
+            target,
             limit,
             no_diff,
             budget,
-        } => {
-            let opts = HistoryOpts { limit, diff: !no_diff };
-            let found = history::history(&repo, &id, &opts)?;
-            let text = if cli.json { pretty(&found)? } else { found.text() };
-            print!("{}", lean::fit_lines(if cli.json { None } else { budget }, &text));
-        }
-        Command::Timeline {
             since,
             until,
             component,
             kinds,
-            limit,
-            budget,
         } => {
-            let today = Date::today();
-            let opts = TimelineOpts {
-                since: since.map(|s| parse_date("--since", &s, today)).transpose()?,
-                until: until.map(|s| parse_date("--until", &s, today)).transpose()?,
-                component,
-                kinds: kinds.iter().map(|k| EventKind::parse(k)).collect::<Result<_, _>>()?,
-                limit,
+            let text_budget = if cli.json { None } else { budget };
+            let Some(target) = target else {
+                let limit = limit.unwrap_or(30);
+                let today = Date::today();
+                let opts = TimelineOpts {
+                    since: since.map(|s| parse_date("--since", &s, today)).transpose()?,
+                    until: until.map(|s| parse_date("--until", &s, today)).transpose()?,
+                    component,
+                    kinds: kinds.iter().map(|k| EventKind::parse(k)).collect::<Result<_, _>>()?,
+                    limit,
+                };
+                // One event past the limit tells whether older ones were left out.
+                let shown = if limit == 0 { 30 } else { limit };
+                let mut events = timeline::timeline(
+                    &repo,
+                    &TimelineOpts {
+                        limit: shown + 1,
+                        ..opts
+                    },
+                )?;
+                let more = events.len() > shown;
+                events.truncate(shown);
+                let text = render_timeline(&events, more, cli.json)?;
+                print!("{}", lean::fit_lines(text_budget, &text));
+                return Ok(ExitCode::SUCCESS);
             };
-            // One event past the limit tells whether older ones were left out.
-            let shown = if limit == 0 { 30 } else { limit };
-            let mut events = timeline::timeline(
-                &repo,
-                &TimelineOpts {
-                    limit: shown + 1,
-                    ..opts
-                },
-            )?;
-            let more = events.len() > shown;
-            events.truncate(shown);
-            let text = render_timeline(&events, more, cli.json)?;
-            print!("{}", lean::fit_lines(if cli.json { None } else { budget }, &text));
+            let (path, line) = why::parse_target(&target);
+            // A path is explained as code unless it names an item file.
+            let file_like = target.contains('/') || target.contains('.');
+            if line.is_some() || (file_like && repo.snapshot()?.resolve(&target).is_err()) {
+                print!("{}", render_why(&why::why(&repo, &path, line, budget)?, cli.json)?);
+            } else {
+                let opts = HistoryOpts {
+                    limit: limit.unwrap_or(10),
+                    diff: !no_diff,
+                };
+                let found = history::history(&repo, &target, &opts)?;
+                let text = if cli.json { pretty(&found)? } else { found.text() };
+                print!("{}", lean::fit_lines(text_budget, &text));
+            }
         }
         Command::Init { .. } | Command::Instructions { .. } | Command::MergeFile { .. } | Command::Hook { .. } => {}
         Command::Skills { command } => {
@@ -1963,7 +1849,13 @@ fn render_recall(found: &Recall, json: bool) -> anyhow::Result<String> {
 }
 
 /// `stone hook`: answers a harness hook from stdin, or prints the hooks to paste for one.
-fn run_hook(command: &HookCommand, root: Option<&std::path::Path>, json: bool) -> anyhow::Result<ExitCode> {
+fn run_hook(command: &Option<HookCommand>, root: Option<&std::path::Path>, json: bool) -> anyhow::Result<ExitCode> {
+    let Some(command) = command else {
+        if let Some(line) = read_hook_answer(root) {
+            println!("{line}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
     match command {
         HookCommand::Install { harness, dry_run } => {
             let Some(found) = session_hook::Harness::parse(harness) else {
@@ -1988,9 +1880,22 @@ fn run_hook(command: &HookCommand, root: Option<&std::path::Path>, json: bool) -
             }
         }
         HookCommand::Run(args) => {
-            if let [harness, event, ..] = args.as_slice()
-                && let Some(line) = hook_answer(harness, event, root)
-            {
+            let line = match args.as_slice() {
+                // The Read/Grep advice under the same `<harness> <event>` shape as the other hooks.
+                [harness, event, ..]
+                    if harness == "claude-code"
+                        && event
+                            .chars()
+                            .filter(|c| c.is_ascii_alphabetic())
+                            .collect::<String>()
+                            .eq_ignore_ascii_case("pretooluse") =>
+                {
+                    read_hook_answer(root)
+                }
+                [harness, event, ..] => hook_answer(harness, event, root),
+                _ => None,
+            };
+            if let Some(line) = line {
                 println!("{line}");
             }
         }
@@ -2032,17 +1937,29 @@ fn hook_answer(harness: &str, event: &str, root: Option<&std::path::Path>) -> Op
     session_hook::respond(harness, event, &payload, &cx)
 }
 
-fn run_map_hook(repo: &Repo, json: bool) -> anyhow::Result<String> {
-    let done = repo.write_session_hook(&invocation_of(Some(&repo.store.layout.root)))?;
-    if json {
-        let value = serde_json::json!({ "file": done.file, "changed": done.changed });
-        return Ok(format!("{}\n", serde_json::to_string_pretty(&value)?));
+/// `stone hook` with no arguments: the PreToolUse note for a Read or Grep, as one JSON line, or
+/// none on a terminal, unreadable input, invalid JSON, no store or nothing to say. It never prints a
+/// `permissionDecision`, so it never blocks.
+fn read_hook_answer(root: Option<&std::path::Path>) -> Option<String> {
+    let mut stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return None;
     }
-    Ok(if done.changed {
-        format!("added the session hook to {}\n", session_hook::SETTINGS)
-    } else {
-        format!("no change: {} already runs the map\n", session_hook::SETTINGS)
-    })
+    let mut text = String::new();
+    stdin.read_to_string(&mut text).ok()?;
+    let payload: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let start = root
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok())?;
+    let repo = Repo::open(&start).ok()?;
+    let program = std::env::args().next()?.replace('\\', "/");
+    let note = carvestone_engine::read_hook::advise(&repo, &payload, &program)?;
+    Some(
+        serde_json::json!({
+            "hookSpecificOutput": { "hookEventName": "PreToolUse", "additionalContext": note }
+        })
+        .to_string(),
+    )
 }
 
 fn run_commit_msg(
@@ -2136,13 +2053,6 @@ fn render_timeline(events: &[Event], more: bool, json: bool) -> anyhow::Result<S
 }
 
 fn render_why(result: &Why, json: bool) -> anyhow::Result<String> {
-    if json {
-        return pretty(result);
-    }
-    Ok(with_newline(result.lines().join("\n")))
-}
-
-fn render_precedents(result: &Precedents, json: bool) -> anyhow::Result<String> {
     if json {
         return pretty(result);
     }
@@ -2461,7 +2371,7 @@ fn render_scan(report: &ScanReport, dry_run: bool, json: bool) -> anyhow::Result
         match state {
             ScanState::KeptEdited => out.push_str(&format!("kept {path}: edited\n")),
             ScanState::Stale => out.push_str(&format!(
-                "stale {path}: its files are owned elsewhere or gone; run `stone scan --prune` to delete it\n"
+                "stale {path}: its files are owned elsewhere or gone; run `stone arch scan --prune` to delete it\n"
             )),
             ScanState::Pruned => out.push_str(&format!("pruned {path}\n")),
             _ => {}
@@ -2605,7 +2515,7 @@ fn render_project_map(map: &ProjectMap, json: bool, budget: Option<usize>) -> an
                 let left = features - features_kept;
                 if left > 0 {
                     out.push_str(&format!(
-                        "  {left} more features left out; `stone map --tree` lists them\n"
+                        "  {left} more features left out; `stone context --tree` lists them\n"
                     ));
                 }
             }
@@ -2796,6 +2706,10 @@ fn run_arch(repo: &Repo, command: &ArchCommand, json: bool) -> anyhow::Result<St
                 lean::fit_lines(*budget, &source)
             }
         }
+        ArchCommand::Scan { dry_run, prune } => {
+            let report = scan(repo, &ScanOpts { dry_run: *dry_run, prune: *prune })?;
+            render_scan(&report, *dry_run, json)?
+        }
         ArchCommand::Connect { .. } => unreachable!("`arch connect` is handled before `run_arch`"),
     })
 }
@@ -2941,49 +2855,124 @@ fn gap_lines(gap: Option<&str>) -> String {
     gap.map_or_else(String::new, |gap| format!("{gap}\n"))
 }
 
-/// `uses` and `deps` as text. They fail on a target that matches nothing, so an empty answer
-/// means the symbol is there with no links: said so, not as "no matches".
-fn linked_or_none(
-    result: CodeResult,
-    none: fn(&str) -> String,
-    json: bool,
-    budget: Option<usize>,
-) -> anyhow::Result<String> {
-    if result.hits.is_empty() && !json {
-        return Ok(format!(
-            "{}\n{}{}",
-            none(&result.query),
-            gap_lines(result.gap.as_deref()),
-            code_tail(None, result.note.as_deref())
-        ));
-    }
-    render_code(&result, json, Detail::One, budget)
-}
+/// Doc files named in the line that folds the rest.
+const DOC_FILES_NAMED: usize = 3;
 
-/// Code answers as text. `budget` (tokens, chars / 4) covers everything printed, the cut-off sentence included.
-fn render_code(result: &CodeResult, json: bool, detail: Detail, budget: Option<usize>) -> anyhow::Result<String> {
+/// `stone code find` as text: a summary line of counts, then one section per label.
+fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow::Result<String> {
     if json {
         return pretty(result);
     }
     let note = result.note.as_deref();
-    if result.hits.is_empty() {
-        return Ok(format!(
-            "no matches for \"{}\"\n{}{}",
-            result.query,
-            gap_lines(result.gap.as_deref()),
-            code_tail(None, note)
-        ));
+    if result.hits.is_empty() && result.collapsed_docs.is_empty() {
+        return Ok(format!("no matches for \"{}\"\n{}", result.query, code_tail(None, note)));
     }
+    let summary: Vec<String> = result
+        .counts
+        .rows()
+        .iter()
+        .filter(|(_, _, n)| *n > 0)
+        .map(|(one, many, n)| format!("{n} {}", if *n == 1 { one } else { many }))
+        .collect();
+    let head = format!("{}  \u{b7} {}\n", result.query, summary.join(" \u{b7} "));
+    let fold = || -> String {
+        let named: Vec<&str> = result
+            .collapsed_docs
+            .iter()
+            .take(DOC_FILES_NAMED)
+            .map(|file| file.path.as_str())
+            .collect();
+        let more = result.collapsed_docs.len().saturating_sub(DOC_FILES_NAMED);
+        let more = if more > 0 { format!(", +{more} more") } else { String::new() };
+        format!(
+            "  + {} doc files ({}{more})  --docs to list\n",
+            result.collapsed_docs.len(),
+            named.join(", ")
+        )
+    };
     Ok(lean::fit(budget, result.hits.len(), |kept| {
-        let mut out = lean::symbol_lines(&result.hits[..kept], detail, true, &mut HashSet::new());
-        let dropped = lean::symbol_lines(&result.hits[kept..], detail, true, &mut HashSet::new());
-        let left = cli_left(result.left_out.as_ref(), "results", &dropped);
+        let mut out = head.clone();
+        for (label, title) in [
+            ("definition", "definitions"),
+            ("call", "calls"),
+            ("reference", "references"),
+            ("test", "tests"),
+            ("string", "strings"),
+            ("comment", "comments"),
+            ("doc", "docs"),
+        ] {
+            let rows: Vec<&Occurrence> = result.hits[..kept].iter().filter(|hit| hit.label == label).collect();
+            let folded = label == "doc" && !result.collapsed_docs.is_empty();
+            if rows.is_empty() && !folded {
+                continue;
+            }
+            out.push_str(&format!("\n{title}\n"));
+            out.push_str(&find_section(label, &rows));
+            if folded {
+                out.push_str(&fold());
+            }
+        }
+        if let Some(caveat) = &result.caveat {
+            out.push_str(&format!("\n{caveat}\n"));
+        }
+        let dropped: Vec<String> = result.hits[kept..].iter().map(Occurrence::line).collect();
+        let left = cli_left(result.left_out.as_ref(), "results", &dropped.join("\n"));
         out.push_str(&code_tail(left.as_ref(), note));
         out
     }))
 }
 
-/// `<path>` then one line per declaration, two spaces deeper per level: `kind signature  L<a>-<b>`.
+/// The lines of one label: definitions as `path:a-b  kind  signature`; calls, references, strings
+/// and comments with the symbol they sit in and the line; tests and docs as `path:line, line`.
+fn find_section(label: &str, rows: &[&Occurrence]) -> String {
+    let place = |hit: &Occurrence| -> String {
+        if hit.lines[0] == hit.lines[1] {
+            format!("{}:{}", hit.path, hit.lines[0])
+        } else {
+            format!("{}:{}-{}", hit.path, hit.lines[0], hit.lines[1])
+        }
+    };
+    let width = rows.iter().map(|hit| place(hit).len()).max().unwrap_or(0);
+    let mut out = String::new();
+    match label {
+        "definition" => {
+            for hit in rows {
+                out.push_str(&format!(
+                    "  {:width$}   {}  {}\n",
+                    place(hit),
+                    hit.kind.as_deref().unwrap_or(""),
+                    hit.text
+                ));
+            }
+        }
+        "test" | "doc" => {
+            let mut files: Vec<(&str, Vec<u32>)> = Vec::new();
+            for hit in rows {
+                match files.last_mut() {
+                    Some((path, lines)) if *path == hit.path => lines.push(hit.lines[0]),
+                    _ => files.push((hit.path.as_str(), vec![hit.lines[0]])),
+                }
+            }
+            for (path, lines) in files {
+                let lines: Vec<String> = lines.iter().map(u32::to_string).collect();
+                out.push_str(&format!("  {path}:{}\n", lines.join(", ")));
+            }
+        }
+        _ => {
+            for hit in rows {
+                match &hit.symbol {
+                    Some(symbol) => out.push_str(&format!("  {:width$}   in {symbol}\n", place(hit))),
+                    None => out.push_str(&format!("  {}\n", place(hit))),
+                }
+                out.push_str(&format!("      {}\n", hit.text));
+            }
+        }
+    }
+    out
+}
+
+/// `<path>` then one line per declaration, two spaces deeper per level: `kind [modifiers] [test] signature  L<a>-<b>`.
+/// A `#region` is `region <title>  L<a>-<b>`, with the members between its markers one level deeper.
 fn render_outline(result: &Outline, json: bool, full: bool, budget: Option<usize>) -> anyhow::Result<String> {
     if json {
         return pretty(result);
@@ -3012,10 +3001,11 @@ fn render_outline(result: &Outline, json: bool, full: bool, budget: Option<usize
             .split(entry.name.as_str())
             .next()
             .is_some_and(|before| before.split_whitespace().any(|word| word == entry.kind));
-        let label = if said {
-            String::new()
-        } else {
-            format!("{} ", entry.kind)
+        let label = match (said, entry.test) {
+            (true, false) => String::new(),
+            (true, true) => "test ".to_string(),
+            (false, false) => format!("{} ", entry.kind),
+            (false, true) => format!("{} test ", entry.kind),
         };
         let lines = if entry.lines[0] == entry.lines[1] {
             format!("L{}", entry.lines[0])
@@ -3034,68 +3024,6 @@ fn render_outline(result: &Outline, json: bool, full: bool, budget: Option<usize
         let dropped = result.entries[kept..].iter().map(row).collect::<Vec<_>>().join("\n");
         let left = cli_left(result.left_out.as_ref(), "entries", &dropped);
         out.push_str(&code_tail(left.as_ref(), note));
-        out
-    }))
-}
-
-fn render_impact(result: &Impact, json: bool, budget: Option<usize>) -> anyhow::Result<String> {
-    if json {
-        return pretty(result);
-    }
-    let mut tail = String::new();
-    for (title, list) in [
-        ("Components", &result.components),
-        ("Tasks", &result.tasks),
-        ("Docs", &result.docs),
-    ] {
-        if !list.is_empty() {
-            tail.push_str(&format!("{title}: {}\n", list.join(", ")));
-        }
-    }
-    if result.dependents.is_empty() {
-        let note = code_tail(result.left_out.as_ref(), result.note.as_deref());
-        return Ok(format!(
-            "nothing depends on {}\n{}{tail}{note}",
-            result.query,
-            gap_lines(result.gap.as_deref())
-        ));
-    }
-    Ok(lean::fit(budget, result.dependents.len(), |kept| {
-        let mut out = lean::symbol_lines(&result.dependents[..kept], Detail::Two, true, &mut HashSet::new());
-        out.push_str(&tail);
-        let dropped = lean::symbol_lines(&result.dependents[kept..], Detail::Two, true, &mut HashSet::new());
-        let left = cli_left(result.left_out.as_ref(), "results", &dropped);
-        out.push_str(&code_tail(left.as_ref(), result.note.as_deref()));
-        out
-    }))
-}
-
-fn render_path(result: &PathResult, json: bool, budget: Option<usize>) -> anyhow::Result<String> {
-    if json {
-        return pretty(result);
-    }
-    if result.steps.is_empty() {
-        let tail = code_tail(result.left_out.as_ref(), result.note.as_deref());
-        return Ok(format!(
-            "no path between {} and {}\n{}{tail}",
-            result.from,
-            result.to,
-            gap_lines(result.gap.as_deref())
-        ));
-    }
-    // The chain is walked in order, so its steps keep their order instead of grouping by file.
-    let inferred = if result.exact { "" } else { "  inferred" };
-    Ok(lean::fit(budget, result.steps.len(), |kept| {
-        let mut out = format!("{} to {}  {}{inferred}\n", result.from, result.to, result.direction);
-        out.push_str(&lean::symbol_lines(
-            &result.steps[..kept],
-            Detail::One,
-            false,
-            &mut HashSet::new(),
-        ));
-        let dropped = lean::symbol_lines(&result.steps[kept..], Detail::One, false, &mut HashSet::new());
-        let left = cli_left(result.left_out.as_ref(), "results", &dropped);
-        out.push_str(&code_tail(left.as_ref(), result.note.as_deref()));
         out
     }))
 }
@@ -3198,40 +3126,6 @@ fn render_explain(result: &Explain, json: bool, budget: Option<usize>) -> anyhow
     );
     parts.push(Part::critical("notes", notes));
     Ok(tiers::fit(&parts, budget).text)
-}
-
-fn render_entries(result: &Entries, json: bool, budget: Option<usize>) -> anyhow::Result<String> {
-    if json {
-        return pretty(result);
-    }
-    let total: usize = result.groups.iter().map(|group| group.entries.len()).sum();
-    if total == 0 {
-        return Ok(format!(
-            "no entry points found\n{}",
-            code_tail(None, result.note.as_deref())
-        ));
-    }
-    Ok(lean::fit(budget, total, |kept| {
-        let mut room = kept;
-        let mut out = String::new();
-        let mut dropped = String::new();
-        for group in &result.groups {
-            let shown = group.entries.len().min(room);
-            if shown > 0 {
-                out.push_str(&format!("{}\n", group.component));
-                for row in &group.entries[..shown] {
-                    out.push_str(&lean::entry_line(row));
-                }
-            }
-            for row in &group.entries[shown..] {
-                dropped.push_str(&lean::entry_line(row));
-            }
-            room -= shown;
-        }
-        let left = cli_left(result.left_out.as_ref(), "entries", &dropped);
-        out.push_str(&code_tail(left.as_ref(), result.note.as_deref()));
-        out
-    }))
 }
 
 /// `6.2s` from a second up, else `850ms`.
@@ -3468,7 +3362,7 @@ fn render_init(done: &Initialised, block: &BlockOffer, hook: &HookOffer, json: b
     match hook {
         HookOffer::Added => out.push_str(&format!("session hook added to {}\n", session_hook::SETTINGS)),
         HookOffer::Declined => out.push_str(
-            "session hook not added; `stone map --install-hook` adds it so each Claude Code session starts with the map and memory rules\n",
+            "session hook not added; `stone init --session-hook` adds it so each Claude Code session starts with the map and memory rules\n",
         ),
     }
     Ok(out)
@@ -3494,7 +3388,7 @@ fn next_steps(langs: &[LangSetup]) -> String {
         "languages: {}\n\
          next:\n  \
          stone check         builds the code index; the first run reads every file and can take minutes\n  \
-         stone scan          drafts components for the code no component owns\n  \
+         stone arch scan      drafts components for the code no component owns\n  \
          stone serve --open  opens the project in the browser\n\
          exact code edges (optional; then run `stone code native`):\n",
         found.join(", ")

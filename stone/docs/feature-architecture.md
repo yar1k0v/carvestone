@@ -38,7 +38,7 @@ Status: live
 | `stone arch connect` | Write one connection |
 | `stone arch gaps` | List what the design lacks, each with the command that fixes it |
 | `stone arch map [--write]` | Propose the code folder of each element without `code`; `--pick <id>=<folder>` saves one |
-| `stone scan [--dry-run] [--prune]` | Write draft components for code no element owns; `--prune` deletes drafts whose files another element now owns |
+| `stone arch scan [--dry-run] [--prune]` | Write draft components for code no element owns; `--prune` deletes drafts whose files another element now owns |
 | `stone code explain <component>` | Show entry points, files, key symbols and dependencies |
 | `stone code entries [<component>]` | Show where execution starts |
 | `stone check` | Report files owned twice, or by no element |
@@ -46,7 +46,7 @@ Status: live
 
 ## Limits
 
-- ⚠ A new project starts with an empty map. Run `stone arch map` and `stone scan`, then write the connections.
+- ⚠ A new project starts with an empty map. Run `stone arch map` and `stone arch scan`, then write the connections.
 - Level 4 of C4 is not drawn. A component links to the code graph.
 - C4 Dynamic flows stay as Mermaid in docs.
 

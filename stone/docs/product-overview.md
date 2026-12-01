@@ -3,7 +3,7 @@ type: document
 title: Carvestone
 status: stable
 created: 2026-11-11
-generated: { by: claude-code, at: 2026-11-11 }
+generated: { by: claude-code, at: '2026-12-01T09:32:30+00:00' }
 description: What Stone is, who it is for, and what joins its parts.
 components: [arch/carvestone]
 links: [ADR-16, ADR-21, docs/feature-memory]
@@ -36,10 +36,10 @@ The claim is the links between the parts ([[ADR-16]]). A task points at a code s
 
 | Command | Answers |
 | --- | --- |
-| `stone why <path>[:line]` | Which commits, tasks, plans and decisions stand behind this code |
+| `stone history <path>[:line]` | Which commits, tasks, plans and decisions stand behind this code |
 | `stone history <id>` | How an item changed, with diffs |
-| `stone timeline` | What was done, decided and changed, newest first |
-| `stone precedents <id>` | Which finished tasks made the same kind of change |
+| `stone history` | What was done, decided and changed, newest first |
+| `stone brief <id>` | The task pack, with the finished tasks that made the same kind of change |
 | `stone code impact <symbol>` | What may break, with the open tasks and docs on it |
 
 Commit trailers (`Refs: CS-12`, `Plan: plans/x`, `Decision: ADR-7`) tie commits to items. `stone commit-msg` prints them.

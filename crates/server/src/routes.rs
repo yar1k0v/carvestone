@@ -14,7 +14,7 @@ use carvestone_engine::code_graph;
 use carvestone_engine::code_symbol;
 use carvestone_engine::design::{Hld, Lld, hld, lld, lld_docs};
 use carvestone_engine::docs_list::{self, DocRow};
-use carvestone_engine::history::{History, HistoryOpts, history as engine_history};
+use carvestone_engine::history::{History, HistoryOpts, commit_diff, history as engine_history};
 use carvestone_engine::modules::modules;
 use carvestone_engine::query::{ListFilter, ListRow};
 use carvestone_engine::search::{SearchQuery, SearchResult, search};
@@ -154,6 +154,7 @@ pub(crate) async fn code_op(
             to: p.to,
             depth: p.depth,
             kind: p.kind,
+            docs: false,
             exact_only: p.exact.unwrap_or(false),
             limit: p.limit.unwrap_or(0),
             budget: p.budget,
@@ -211,6 +212,8 @@ pub(crate) struct HistoryParams {
     section: Option<String>,
     limit: Option<usize>,
     diff: Option<bool>,
+    /// One commit (or a prefix of its sha): its whole diff of the item's file, not cut.
+    sha: Option<String>,
 }
 
 pub(crate) async fn history(
@@ -219,6 +222,9 @@ pub(crate) async fn history(
     Q(p): Q<HistoryParams>,
 ) -> Result<Json<History>, ApiError> {
     let input = with_section(id, p.section)?;
+    if let Some(sha) = p.sha {
+        return Ok(Json(run(&state, move |repo| commit_diff(&repo, &input, &sha)).await?));
+    }
     let defaults = HistoryOpts::default();
     let opts = HistoryOpts {
         limit: p.limit.unwrap_or(defaults.limit),

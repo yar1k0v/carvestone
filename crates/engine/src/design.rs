@@ -1,6 +1,6 @@
 //! `stone arch hld|lld`: the two levels of the design (ADR-13) as views of what the store holds.
 //! The high-level design lists the systems and containers and how they connect; the low-level
-//! design of one container is the service view of `stone code explain` plus the docs written at
+//! design of one container is the service view of the code graph's `explain` plus the docs written at
 //! that level.
 
 use std::collections::{BTreeMap, BTreeSet};

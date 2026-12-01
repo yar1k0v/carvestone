@@ -59,6 +59,8 @@ pub(crate) fn extract_python(path: &str, src: &str) -> FileFacts {
             doc: docstring(root, src),
             line_start: 1,
             line_end: src.lines().count().max(1) as u32,
+            modifiers: Vec::new(),
+            test: false,
         }],
         refs: Vec::new(),
         imports: Vec::new(),
@@ -214,6 +216,8 @@ fn push(
         doc,
         line_start: line_of(outer.start_position().row),
         line_end: line_of(outer.end_position().row),
+        modifiers: Vec::new(),
+        test: false,
     });
     out.decls.len() - 1
 }

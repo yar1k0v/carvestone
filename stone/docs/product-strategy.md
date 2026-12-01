@@ -75,7 +75,7 @@ Decision proposed to the owner: Stone owns the whole task loop, and proves it ou
 - [ ] D1. `stone code find World::new` says no matches for an indexed symbol. Seen in the [[CS-252]] review.
 - [ ] D2. Cut answers give only a count. Search, precedents and why are done in [[CS-244]]. The code lists are in [[CS-254]].
 - [x] D3. Search hits past the SQL limit are uncounted. The line now says `and more not counted`: [[CS-244]].
-- [ ] D4. An index line can go stale after a renumber or rename. `stone check` warns, `stone index` repairs.
+- [ ] D4. An index line can go stale after a renumber or rename. `stone check` warns, `stone check --fix` repairs.
 - [ ] D5. No freshness proof: no item records the files and commit it was checked against. ADR-21 asks for it.
 - [ ] D6. The index lock race is unexplained. Seen once, not reproduced in 25 runs. Likely real.
 - [ ] D7. An agent cannot force a full index rebuild. The store guard blocks deleting the index.

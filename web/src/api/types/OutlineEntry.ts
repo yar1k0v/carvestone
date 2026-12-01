@@ -9,6 +9,14 @@ export type OutlineEntry = { qname: string, name: string, kind: string,
  */
 signature: string, 
 /**
- * The header at a glance: no modifiers, one word per parameter, long generics folded.
+ * The header at a glance: no modifiers, parameters with their names, long generics folded.
  */
-short: string, lines: [number, number], depth: number, };
+short: string, 
+/**
+ * `private`, `protected`, `internal`, `static`, `const`, `abstract`, `override`; public is not listed.
+ */
+modifiers?: Array<string>, 
+/**
+ * A test method or test call.
+ */
+test?: boolean, lines: [number, number], depth: number, };
