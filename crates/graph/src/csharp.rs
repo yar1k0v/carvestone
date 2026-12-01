@@ -242,7 +242,10 @@ fn modifiers_of(node: Node, src: &str) -> Vec<String> {
     }
     let has = |word: &str| written.contains(&word);
     let mut out: Vec<String> = Vec::new();
-    let mut access = ["private", "protected", "internal"].into_iter().filter(|w| has(w)).peekable();
+    let mut access = ["private", "protected", "internal"]
+        .into_iter()
+        .filter(|w| has(w))
+        .peekable();
     if access.peek().is_none()
         && !has("public")
         && let Some(default) = default_access(node)
@@ -289,7 +292,10 @@ fn default_access(node: Node) -> Option<&'static str> {
 /// A method carrying `[Fact]`, `[Theory]`, `[Test]` or `[TestMethod]`.
 fn is_test(node: Node, src: &str) -> bool {
     let mut cursor = node.walk();
-    for list in node.named_children(&mut cursor).filter(|c| c.kind() == "attribute_list") {
+    for list in node
+        .named_children(&mut cursor)
+        .filter(|c| c.kind() == "attribute_list")
+    {
         let mut inner = list.walk();
         for attribute in list.named_children(&mut inner).filter(|c| c.kind() == "attribute") {
             let Some(name) = attribute.child_by_field_name("name") else {
@@ -853,7 +859,9 @@ fn send_site(node: Node, src: &str, decls: &[Decl], refs: &mut Vec<RefSite>) {
         return;
     };
     let value = if first.kind() == "argument" {
-        u32::try_from(first.named_child_count().saturating_sub(1)).ok().and_then(|last| first.named_child(last))
+        u32::try_from(first.named_child_count().saturating_sub(1))
+            .ok()
+            .and_then(|last| first.named_child(last))
     } else {
         Some(first)
     };

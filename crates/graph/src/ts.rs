@@ -381,7 +381,9 @@ fn walk_test_call(call: Node, src: &str, parent: usize, depth: usize, out: &mut 
             for statement in statements {
                 let mut found = statement.walk();
                 if statement.kind() == "expression_statement"
-                    && let Some(inner_call) = statement.named_children(&mut found).find(|c| c.kind() == "call_expression")
+                    && let Some(inner_call) = statement
+                        .named_children(&mut found)
+                        .find(|c| c.kind() == "call_expression")
                 {
                     walk_test_call(inner_call, src, parent, depth + 1, out);
                 }

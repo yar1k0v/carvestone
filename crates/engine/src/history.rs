@@ -235,7 +235,9 @@ pub fn commit_diff(repo: &Repo, input: &str, sha: &str) -> Result<History, Engin
         if commit.sha.starts_with(sha) {
             let paths: Vec<&str> = std::iter::once(name.as_str()).chain(before.as_deref()).collect();
             let raw = git.show_diff(&commit.sha, &paths)?;
-            found.entries.push(entry_of(&commit, Some(hunks_of(&raw, before.as_deref()))));
+            found
+                .entries
+                .push(entry_of(&commit, Some(hunks_of(&raw, before.as_deref()))));
             break;
         }
         name = before.unwrap_or(name);

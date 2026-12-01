@@ -227,9 +227,7 @@ fn code_tool(repo: &Repo, args: CodeArgs) -> Result<serde_json::Value, EngineErr
     let value = match args.op.as_str() {
         "find" => serde_json::to_value(code::find(repo, &q)?),
         other => {
-            return Err(EngineError::Invalid(format!(
-                "unknown op `{other}`; use find"
-            )));
+            return Err(EngineError::Invalid(format!("unknown op `{other}`; use find")));
         }
     };
     value.map_err(|_| EngineError::Invalid(errors::INTERNAL.to_string()))

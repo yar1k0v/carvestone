@@ -324,7 +324,10 @@ pub fn domain(repo: &Repo, part: Option<&str>) -> Result<DomainModel, EngineErro
     }
     let note = building_note(
         conn,
-        &entities.iter().filter_map(|entity| entity.file.as_deref()).collect::<Vec<_>>(),
+        &entities
+            .iter()
+            .filter_map(|entity| entity.file.as_deref())
+            .collect::<Vec<_>>(),
     )?;
     Ok(DomainModel {
         entities,

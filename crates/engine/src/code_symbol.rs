@@ -237,7 +237,11 @@ pub fn symbol(repo: &Repo, q: &CodeQuery) -> Result<SymbolPage, EngineError> {
     members.sort_by(|a, b| (a.lines, &a.id).cmp(&(b.lines, &b.id)));
 
     // The files whose native edges the page reads: the symbol's own and those at the far end of its links.
-    let mut files: BTreeSet<&str> = own.iter().filter_map(|(id, _)| map.syms.get(id)).map(|s| map.path(s)).collect();
+    let mut files: BTreeSet<&str> = own
+        .iter()
+        .filter_map(|(id, _)| map.syms.get(id))
+        .map(|s| map.path(s))
+        .collect();
     let used_by = used_by.sorted();
     let uses = uses.sorted();
     files.extend(used_by.iter().chain(&uses).map(|edge| edge.hit.path.as_str()));

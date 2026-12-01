@@ -54,7 +54,11 @@ pub(crate) fn matches(conn: &Connection, version: i64) -> bool {
 /// file written by another build, with or without a version bump.
 fn shape_hash() -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in SQL.bytes().chain(crate::schema_git::SQL.bytes()).chain(GRAPH_SQL.bytes()) {
+    for byte in SQL
+        .bytes()
+        .chain(crate::schema_git::SQL.bytes())
+        .chain(GRAPH_SQL.bytes())
+    {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }

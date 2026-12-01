@@ -828,7 +828,14 @@ fn property_read(node: Node, src: &str, out: &mut Sink, scope: usize) {
     if !is_name(&name) {
         return;
     }
-    push_site(out, name, Some(format!(".{receiver}")), RefKind::References, property, scope);
+    push_site(
+        out,
+        name,
+        Some(format!(".{receiver}")),
+        RefKind::References,
+        property,
+        scope,
+    );
 }
 
 fn annotation(node: Node, src: &str, out: &mut Sink, scope: usize) {

@@ -22,8 +22,11 @@ pub fn advise(repo: &Repo, input: &serde_json::Value, program: &str) -> Option<S
             .iter()
             .filter_map(|key| args.get(*key)?.as_str())
             .find_map(|text| {
-                shell_note(repo, text, program)
-                    .or_else(|| script_commands(text).iter().find_map(|cmd| shell_note(repo, cmd, program)))
+                shell_note(repo, text, program).or_else(|| {
+                    script_commands(text)
+                        .iter()
+                        .find_map(|cmd| shell_note(repo, cmd, program))
+                })
             }),
         _ => None,
     }
@@ -37,25 +40,59 @@ fn shell_note(repo: &Repo, command: &str, program: &str) -> Option<String> {
 
 /// Options of `grep` and `rg` that take a separate value, so the value is not the pattern.
 const VALUE_OPTIONS: &[&str] = &[
-    "-A", "-B", "-C", "-m", "-g", "-t", "-T", "-d", "-D", "-j", "-M", "--glob", "--iglob", "--type", "--type-not",
-    "--max-count", "--context", "--after-context", "--before-context", "--include", "--exclude", "--exclude-dir",
-    "--max-depth", "--threads", "--max-columns", "--colors", "--color", "--sort", "--sortr", "--binary-file",
-    "--binary-files", "--directories", "--devices", "--label", "--ignore-file", "--path-separator",
+    "-A",
+    "-B",
+    "-C",
+    "-m",
+    "-g",
+    "-t",
+    "-T",
+    "-d",
+    "-D",
+    "-j",
+    "-M",
+    "--glob",
+    "--iglob",
+    "--type",
+    "--type-not",
+    "--max-count",
+    "--context",
+    "--after-context",
+    "--before-context",
+    "--include",
+    "--exclude",
+    "--exclude-dir",
+    "--max-depth",
+    "--threads",
+    "--max-columns",
+    "--colors",
+    "--color",
+    "--sort",
+    "--sortr",
+    "--binary-file",
+    "--binary-files",
+    "--directories",
+    "--devices",
+    "--label",
+    "--ignore-file",
+    "--path-separator",
 ];
 
 /// The pattern argument of the first `grep`, `egrep`, `fgrep`, `rg` or `git grep` in a shell command
 /// line. `None` when there is no such search, or its pattern comes from a file (`-f`).
 fn shell_search_pattern(command: &str) -> Option<String> {
-    split_commands(command).into_iter().find_map(|words| search_pattern(&words))
+    split_commands(command)
+        .into_iter()
+        .find_map(|words| search_pattern(&words))
 }
 
 fn search_pattern(words: &[String]) -> Option<String> {
     let mut at = 0;
     // Leading `VAR=value` assignments and `sudo`/`time`/`command` prefixes.
     while let Some(word) = words.get(at) {
-        let assignment = word.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        });
+        let assignment = word
+            .split_once('=')
+            .is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
         if assignment || matches!(word.as_str(), "sudo" | "time" | "command" | "exec" | "nohup") {
             at += 1;
         } else {
@@ -200,9 +237,7 @@ fn grep_note(repo: &Repo, pattern: &str, program: &str) -> Option<String> {
     if found.hits.is_empty() {
         return None;
     }
-    Some(format!(
-        "`{program} code find {name}` answers this from the index."
-    ))
+    Some(format!("`{program} code find {name}` answers this from the index."))
 }
 
 /// ASCII letters, digits and `_`, with `::` or `.` between non-empty parts.
@@ -247,7 +282,6 @@ fn is_absolute(path: &str) -> bool {
     path.starts_with('/')
         || (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/')
 }
-
 
 /// The shell commands inside a REPL script: the text of each `$\`...\`` template literal, with
 /// every `${...}` value replaced by a word that no index knows, so only literal patterns match.

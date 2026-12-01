@@ -2809,7 +2809,13 @@ fn run_arch(repo: &Repo, command: &ArchCommand, json: bool) -> anyhow::Result<St
             }
         }
         ArchCommand::Scan { dry_run, prune } => {
-            let report = scan(repo, &ScanOpts { dry_run: *dry_run, prune: *prune })?;
+            let report = scan(
+                repo,
+                &ScanOpts {
+                    dry_run: *dry_run,
+                    prune: *prune,
+                },
+            )?;
             render_scan(&report, *dry_run, json)?
         }
         ArchCommand::Connect { .. } => unreachable!("`arch connect` is handled before `run_arch`"),
@@ -2988,7 +2994,11 @@ fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow
             .map(|file| file.path.as_str())
             .collect();
         let more = result.collapsed_docs.len().saturating_sub(DOC_FILES_NAMED);
-        let more = if more > 0 { format!(", +{more} more") } else { String::new() };
+        let more = if more > 0 {
+            format!(", +{more} more")
+        } else {
+            String::new()
+        };
         format!(
             "  + {} doc files ({}{more})  --docs to list\n",
             result.collapsed_docs.len(),

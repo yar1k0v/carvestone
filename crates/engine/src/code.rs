@@ -8,10 +8,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::code_find;
+pub use crate::code_find::FindResult;
 use crate::code_gap;
 use crate::code_index::{building_note, still_building_note};
 use crate::code_near::{self, PathGuess};
-pub use crate::code_find::FindResult;
 use crate::code_rank::rank;
 use crate::refresh::{BATCH_FILES, refresh_in};
 use crate::repo::{EngineError, Repo};
@@ -192,7 +192,9 @@ fn repo_relative(repo: &Repo, text: &str) -> String {
     let root = root.trim_start_matches("//?/").trim_end_matches('/');
     let given = text.trim_start_matches("//?/");
     let inside = given.len() > root.len()
-        && given.get(..root.len()).is_some_and(|head| head.eq_ignore_ascii_case(root))
+        && given
+            .get(..root.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(root))
         && given.as_bytes()[root.len()] == b'/';
     if inside {
         given[root.len() + 1..].to_string()
@@ -743,8 +745,7 @@ pub fn outline(repo: &Repo, q: &CodeQuery) -> Result<Outline, EngineError> {
             })
         })?
         .collect::<Result<_, _>>()?;
-    let mut stmt =
-        conn.prepare("SELECT id, parent_id, title, line_start, line_end FROM regions WHERE file_id = ?1")?;
+    let mut stmt = conn.prepare("SELECT id, parent_id, title, line_start, line_end FROM regions WHERE file_id = ?1")?;
     let regions: Vec<OutlineRow> = stmt
         .query_map([file_id], |row| {
             let title: String = row.get(2)?;
@@ -775,7 +776,13 @@ pub fn outline(repo: &Repo, q: &CodeQuery) -> Result<Outline, EngineError> {
     let mut depth: BTreeMap<i64, u32> = BTreeMap::new();
     let mut open: Vec<(Option<i64>, u32, u32)> = Vec::new();
     let mut entries = Vec::new();
-    for OutlineRow { id, parent, region, mut entry } in rows {
+    for OutlineRow {
+        id,
+        parent,
+        region,
+        mut entry,
+    } in rows
+    {
         while open.last().is_some_and(|(_, _, end)| *end < entry.lines[0]) {
             open.pop();
         }
@@ -789,9 +796,7 @@ pub fn outline(repo: &Repo, q: &CodeQuery) -> Result<Outline, EngineError> {
             inside.map(|d| d + 1)
         };
         let Some(mut level) = shown else { continue };
-        if !is_target
-            && let Some((_, held, _)) = open.iter().rev().find(|(p, _, _)| *p == parent)
-        {
+        if !is_target && let Some((_, held, _)) = open.iter().rev().find(|(p, _, _)| *p == parent) {
             level = held + 1;
         }
         if region {

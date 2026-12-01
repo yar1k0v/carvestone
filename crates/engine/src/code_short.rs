@@ -348,7 +348,9 @@ fn named_param(param: &str) -> Option<String> {
     }
     let last = parts.last()?.trim_end_matches(':');
     if matches!(last.trim_start_matches('&'), "self" | "cls" | "this")
-        && parts[..parts.len() - 1].iter().all(|w| matches!(*w, "&" | "&mut" | "mut"))
+        && parts[..parts.len() - 1]
+            .iter()
+            .all(|w| matches!(*w, "&" | "&mut" | "mut"))
     {
         return None;
     }

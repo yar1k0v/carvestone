@@ -292,7 +292,10 @@ impl<'w> Index<'w> {
                 let Some(class) = self.enclosing_type_decl(file, site.scope) else {
                     continue;
                 };
-                let request = match self.lookup_type(file, site.scope, &tagged_path(site, qualifier)).as_slice() {
+                let request = match self
+                    .lookup_type(file, site.scope, &tagged_path(site, qualifier))
+                    .as_slice()
+                {
                     [only] => only.clone(),
                     _ => continue,
                 };
@@ -812,7 +815,10 @@ impl<'w> Index<'w> {
     fn resolve_send(&self, file: usize, site: &RefSite, edges: &mut Vec<Edge>) {
         let request = match untag(site) {
             Some(("send", qualifier)) => {
-                match self.lookup_type(file, site.scope, &tagged_path(site, qualifier)).as_slice() {
+                match self
+                    .lookup_type(file, site.scope, &tagged_path(site, qualifier))
+                    .as_slice()
+                {
                     [only] => only.clone(),
                     _ => return,
                 }
