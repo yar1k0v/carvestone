@@ -16,7 +16,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use carvestone_engine::api::CodeEvent;
 use carvestone_engine::code_native::{
-    NativeQuery, NativeReport, NativeStatus, native_queue, native_running, native_stale_repos, native_take_queued,
+    NativeQuery, NativeReport, NativeStatus, native_changed_repos, native_queue, native_running, native_take_queued,
     native_with,
 };
 use carvestone_engine::{EngineError, ErrorKind, Repo};
@@ -96,7 +96,7 @@ fn pass(repo: &Repo, bus: &Bus, native: &Native, name: &str) -> Outcome {
     if native_running(repo) {
         return Outcome::Busy;
     }
-    match native_stale_repos(repo, None) {
+    match native_changed_repos(repo) {
         Ok(stale) if stale.iter().any(|one| one == name) => {}
         _ => return Outcome::Skipped,
     }

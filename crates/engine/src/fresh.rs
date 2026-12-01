@@ -64,6 +64,33 @@ impl Freshness {
         })
     }
 
+    /// A gate whose index something else has just brought up to date: a running server vouched
+    /// for it, so the reads of this process skip their own refresh.
+    pub fn current(max_age: Duration, history: bool) -> Arc<Freshness> {
+        let gate = Freshness::new(max_age, false);
+        *locked(&gate.done) = Some(Done {
+            at: Instant::now(),
+            dirty: 0,
+            history,
+        });
+        gate
+    }
+
+    /// Brings the index up to date and returns only when it is: unlike `through`, an aged index
+    /// is refreshed before the answer too. Returns whether the history cache is whole.
+    pub fn settle(self: &Arc<Self>, repo: &Repo) -> Result<bool, EngineError> {
+        if self.state() != State::Fresh {
+            let running = Arc::clone(&self.running);
+            let _one = locked(&running);
+            if self.state() != State::Fresh {
+                let dirty = self.dirty.load(Ordering::SeqCst);
+                let report = crate::refresh::refresh_unguarded(repo)?;
+                self.record(dirty, &report);
+            }
+        }
+        Ok(locked(&self.done).is_some_and(|done| done.history))
+    }
+
     /// The tree moved: the next read refreshes first, and cached answers are out of date.
     pub fn invalidate(&self) {
         self.dirty.fetch_add(1, Ordering::SeqCst);

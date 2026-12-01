@@ -78,6 +78,7 @@ mod root_file;
 pub mod scan;
 pub mod search;
 pub mod self_install;
+pub mod served;
 pub mod service_map;
 pub mod session;
 pub mod session_hook;

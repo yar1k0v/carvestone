@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
 
 use crate::error::ApiError;
-use crate::extract::Body as JsonBody;
+use crate::extract::{Body as JsonBody, Q};
 use crate::guard::{AllowedHosts, guard_hosts};
 use crate::watch::Watcher;
 use crate::{AppState, app, events, lasting, local_state, native};
@@ -109,8 +109,13 @@ impl Hub {
         );
         let watcher = if self.watch {
             Some(
-                crate::watch::start(state.repo.clone(), state.bus.clone(), state.native.clone())
-                    .map_err(|e| ApiError::internal(e.to_string()))?,
+                crate::watch::start(
+                    state.repo.clone(),
+                    state.bus.clone(),
+                    state.native.clone(),
+                    state.quiet.clone(),
+                )
+                .map_err(|e| ApiError::internal(e.to_string()))?,
             )
         } else {
             None
@@ -190,6 +195,34 @@ async fn project_api(State(hub): State<Shared>, Path((name, rest)): Path<(String
     }
 }
 
+#[derive(Deserialize)]
+struct ServedQuery {
+    root: String,
+}
+
+/// Settles the index of the project whose folder is `root`, for a one-shot `stone` that then
+/// reads it without a refresh of its own. A folder this server does not hold gets a 404, and
+/// that run refreshes itself.
+async fn served(State(hub): State<Shared>, Q(query): Q<ServedQuery>, req: Request) -> Response {
+    let root = std::path::Path::new(&query.root);
+    let home = std::slice::from_ref(&hub.0.home);
+    let Some(project) = projects::find_by_path(home, root).or_else(|| projects::find_by_path(&hub.0.listed(), root))
+    else {
+        return ApiError::not_found("this server holds no project in that folder").into_response();
+    };
+    let router = match hub.0.router(&project.name) {
+        Ok(router) => router,
+        Err(err) => return err.into_response(),
+    };
+    let (mut parts, body) = req.into_parts();
+    parts.uri = Uri::from_static("/api/fresh");
+    parts.extensions = Default::default();
+    match router.oneshot(Request::from_parts(parts, body)).await {
+        Ok(response) => response,
+        Err(never) => match never {},
+    }
+}
+
 /// The web UI of a project; the client router reads the project from the URL.
 async fn project_page(State(hub): State<Shared>, Path(params): Path<Vec<(String, String)>>) -> Response {
     let name = params.first().map(|(_, v)| v.clone()).unwrap_or_default();
@@ -208,6 +241,7 @@ pub(crate) fn routes(hub: Arc<Hub>, fallback: Router) -> Router {
     let hosts = Arc::clone(&hub.hosts);
     let projects = Router::new()
         .route("/api/projects", get(list).post(add))
+        .route("/api/served", get(served))
         .route("/p/{name}/api/projects", get(list).post(add))
         .route("/p/{name}/api/{*rest}", any(project_api))
         .route("/p/{name}", get(project_page))

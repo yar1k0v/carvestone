@@ -29,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 use carvestone_core::{IdScheme, ItemId, NumberedKind};
 use carvestone_git::{BlameLine, Commit, Git, GitError};
 use carvestone_index::Index;
+use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::repo::{EngineError, Repo};
@@ -109,7 +110,13 @@ pub(crate) fn refresh_git(
     }
     let mut failed = None;
     let mut batches = 0;
-    for one in repos.all() {
+    // Git is asked about every repo at once: most refreshes find them all current, and then
+    // the wait is one repo's, not the sum.
+    let seen: Vec<Probe> = repos.all().par_iter().map(|one| probe(one.git())).collect();
+    for (one, seen) in repos.all().iter().zip(seen) {
+        if is_current(conn, one.dir(), &seen) {
+            continue;
+        }
         match sync(&repos, one, conn, &resolver, batch.max(1), &mut batches, stop_after) {
             Ok(report) => {
                 total.added += report.added;
@@ -220,7 +227,7 @@ fn sync(
     let dir = one.dir();
     let mut report = GitReport::default();
     'replan: for _ in 0..MAX_REPLANS {
-        if is_current(git, conn, dir) {
+        if is_current(conn, dir, &probe(git)) {
             report.complete = true;
             return Ok(report);
         }
@@ -292,10 +299,20 @@ struct Fill {
     cleared: bool,
 }
 
-/// Whether the cache is complete for the current HEAD and clone depth. Reads only; a
+/// HEAD and the shallow roots of a repo; `None` when git gave neither (no commit yet, no git).
+type Probe = Option<(String, Vec<String>)>;
+
+fn probe(git: &Git) -> Probe {
+    match (git.head(), git.shallow_roots()) {
+        (Ok(Some(head)), Ok(shallow)) => Some((head, shallow)),
+        _ => None,
+    }
+}
+
+/// Whether the cache is complete for the HEAD and clone depth `seen`. Reads only; a
 /// stale answer is no worse than the state a moment ago.
-fn is_current(git: &Git, conn: &Connection, dir: &str) -> bool {
-    let (Ok(Some(head)), Ok(shallow)) = (git.head(), git.shallow_roots()) else {
+fn is_current(conn: &Connection, dir: &str, seen: &Probe) -> bool {
+    let Some((head, shallow)) = seen else {
         return false;
     };
     let Ok(tx) = Transaction::new_unchecked(conn, TransactionBehavior::Deferred) else {
@@ -308,7 +325,7 @@ fn is_current(git: &Git, conn: &Connection, dir: &str) -> bool {
             meta_get(&tx, &mark("git_shallow", dir))?.unwrap_or_default(),
         ))
     })();
-    matches!(state, Ok((None, Some(done), seen)) if done == head && seen == shallow.join(" "))
+    matches!(state, Ok((None, Some(done), roots)) if done == *head && roots == shallow.join(" "))
 }
 
 /// Decides what a refresh does, with the write lock held: reads the cache's marks, clears

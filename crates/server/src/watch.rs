@@ -8,12 +8,15 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use carvestone_engine::Repo;
 use carvestone_engine::api::{CodeEvent, ErrorEvent, ItemsEvent};
 use carvestone_engine::changes::{code_paths, ids_for_paths, is_doc_file, repo_relative};
+use carvestone_engine::code_native::Warm;
 use carvestone_engine::query::etag_of;
 use carvestone_engine::refresh::refresh;
 use notify::event::{AccessKind, AccessMode};
@@ -29,6 +32,71 @@ const QUIET: Duration = Duration::from_millis(200);
 const MAX_BATCH: Duration = Duration::from_secs(2);
 /// Folders no change inside which matters.
 const IGNORED: [&str; 4] = [".git", ".stone", "target", "node_modules"];
+
+/// How long a read waits for the watcher to index what it has heard of.
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// The changes the watcher has heard of and not yet indexed.
+#[derive(Clone, Default)]
+pub(crate) struct Quiet(Arc<AtomicUsize>);
+
+impl Quiet {
+    fn heard(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn handled(&self, count: usize) {
+        self.0.fetch_sub(count, Ordering::SeqCst);
+    }
+
+    /// Waits until every change heard so far is in the index; false when that took longer than
+    /// `SETTLE` (a build writing files without a pause).
+    pub(crate) async fn wait(&self) -> bool {
+        let started = Instant::now();
+        while self.0.load(Ordering::SeqCst) > 0 {
+            if started.elapsed() >= SETTLE {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        true
+    }
+}
+
+/// A language server nobody needed for this long is stopped; the next edit starts it again.
+const IDLE: Duration = Duration::from_secs(600);
+
+/// The thread that makes the edges of changed files exact through the running language server:
+/// one update per wake-up, however many batches asked for it meanwhile.
+fn warm(repo: &Repo, bus: &Bus, wake: &mpsc::Receiver<()>) {
+    let servers = Warm::default();
+    loop {
+        match wake.recv_timeout(IDLE) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                servers.stop();
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        while wake.try_recv().is_ok() {}
+        match servers.update(repo) {
+            Ok(report) if report.files > 0 => {
+                eprintln!(
+                    "native: {} changed files exact again in {} ms ({} edges)",
+                    report.files, report.millis, report.edges
+                );
+                // Code answers may have changed, as after a full pass.
+                if let Some(gate) = repo.freshness() {
+                    gate.touch();
+                }
+                bus.publish(Change::Code(CodeEvent { paths: Vec::new() }));
+            }
+            Ok(_) => {}
+            Err(err) => eprintln!("native: the language server update failed: {err}"),
+        }
+    }
+}
 
 /// Keeps the watcher running; dropping it stops the watcher and its thread.
 pub struct Watcher {
@@ -69,18 +137,21 @@ fn roots(repo: &Repo) -> Vec<PathBuf> {
     kept
 }
 
-pub(crate) fn start(repo: Repo, bus: Bus, native: Native) -> Result<Watcher, ServerError> {
+pub(crate) fn start(repo: Repo, bus: Bus, native: Native, quiet: Quiet) -> Result<Watcher, ServerError> {
     let (tx, rx) = mpsc::channel::<Msg>();
+    let heard = quiet.clone();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
         // Linux reports a finished write as `Access(Close(Write))`; every other access (open,
         // read) changes nothing.
         Ok(event) if matches!(event.kind, EventKind::Access(kind) if kind != AccessKind::Close(AccessMode::Write)) => {}
         Ok(event) => {
             for path in event.paths {
+                heard.heard();
                 let _ = tx.send(Msg::Path(path));
             }
         }
         Err(err) => {
+            heard.heard();
             let _ = tx.send(Msg::Failed(err.to_string()));
         }
     })?;
@@ -93,17 +164,34 @@ pub(crate) fn start(repo: Repo, bus: Bus, native: Native) -> Result<Watcher, Ser
     if !watched.iter().any(|root| base.starts_with(root)) {
         watcher.watch(base, RecursiveMode::NonRecursive)?;
     }
+    // A commit, checkout or reset appends to `.git/logs/HEAD`; nothing else tells the watcher
+    // that history and the file listing moved. A worktree or submodule has no such folder and
+    // is noticed by age.
+    for one in repo.repos().all() {
+        let logs = base.join(one.dir()).join(".git").join("logs");
+        if logs.is_dir() {
+            let _ = watcher.watch(&logs, RecursiveMode::NonRecursive);
+        }
+    }
     let auto = Auto::start(repo.clone(), bus.clone(), native).map_err(ServerError::Io)?;
+    let (wake, woken) = mpsc::channel::<()>();
+    {
+        let (repo, bus) = (repo.clone(), bus.clone());
+        std::thread::Builder::new()
+            .name("stone-warm".to_string())
+            .spawn(move || warm(&repo, &bus, &woken))
+            .map_err(ServerError::Io)?;
+    }
     std::thread::Builder::new()
         .name("stone-watch".to_string())
-        .spawn(move || debounce(&repo, &bus, &auto, &rx))
+        .spawn(move || debounce(&repo, &bus, &auto, &wake, &rx, &quiet))
         .map_err(ServerError::Io)?;
     Ok(Watcher { _watcher: watcher })
 }
 
 /// Collects messages until the folder is quiet for `QUIET`, handles the batch, repeats. Ends when
 /// the watcher (the sender) is dropped.
-fn debounce(repo: &Repo, bus: &Bus, auto: &Auto, rx: &mpsc::Receiver<Msg>) {
+fn debounce(repo: &Repo, bus: &Bus, auto: &Auto, wake: &mpsc::Sender<()>, rx: &mpsc::Receiver<Msg>, quiet: &Quiet) {
     while let Ok(first) = rx.recv() {
         let started = Instant::now();
         let mut batch = Batch::default();
@@ -117,12 +205,16 @@ fn debounce(repo: &Repo, bus: &Bus, auto: &Auto, rx: &mpsc::Receiver<Msg>) {
                 Ok(msg) => batch.add(msg),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
-                    batch.handle(repo, bus, auto);
+                    let heard = batch.heard;
+                    batch.handle(repo, bus, auto, wake);
+                    quiet.handled(heard);
                     return;
                 }
             }
         }
-        batch.handle(repo, bus, auto);
+        let heard = batch.heard;
+        batch.handle(repo, bus, auto, wake);
+        quiet.handled(heard);
     }
 }
 
@@ -130,10 +222,13 @@ fn debounce(repo: &Repo, bus: &Bus, auto: &Auto, rx: &mpsc::Receiver<Msg>) {
 struct Batch {
     paths: BTreeSet<PathBuf>,
     failure: Option<String>,
+    /// Messages in the batch, so `Quiet` can be told they are handled.
+    heard: usize,
 }
 
 impl Batch {
     fn add(&mut self, msg: Msg) {
+        self.heard += 1;
         match msg {
             Msg::Path(path) => {
                 self.paths.insert(path);
@@ -143,7 +238,7 @@ impl Batch {
     }
 
     /// Refreshes the index, then tells the clients what the paths of the batch were.
-    fn handle(self, repo: &Repo, bus: &Bus, auto: &Auto) {
+    fn handle(self, repo: &Repo, bus: &Bus, auto: &Auto, wake: &mpsc::Sender<()>) {
         // Item files and doc-root files both announce items; only the store's own are ones the
         // server may have just written. A doc-root file inside a code root is both an item for
         // the clients and a code file, so it goes down both paths.
@@ -160,7 +255,12 @@ impl Batch {
         // A `.git` entry that appears or goes away is a repo that came or left; its history and
         // file listings change although no watched file did.
         let repos = repos_moved(repo, &self.paths);
-        if ids.is_empty() && code.is_empty() && repos.is_empty() && self.failure.is_none() {
+        // HEAD moved: commits to cache, and files a checkout brought or took away.
+        let head = self
+            .paths
+            .iter()
+            .any(|path| path.ends_with(Path::new(".git/logs/HEAD")));
+        if ids.is_empty() && code.is_empty() && repos.is_empty() && self.failure.is_none() && !head {
             return;
         }
         if let Some(gate) = repo.freshness() {
@@ -173,7 +273,11 @@ impl Batch {
         if !ids.is_empty() {
             bus.publish(Change::Items(ItemsEvent { ids }));
         }
-        // The repos whose code files changed get their native pass after a quiet spell.
+        // The changed files get exact edges from the running language server at once; their
+        // repos get the full pass, which corrects the rest, after a quiet spell.
+        if !code.is_empty() {
+            let _ = wake.send(());
+        }
         let owners = repo.repos();
         auto.touched(
             code.iter()

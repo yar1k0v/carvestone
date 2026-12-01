@@ -28,6 +28,7 @@ use carvestone_engine::create::{Initialised, NewItem, StoneRepo, Written, init_w
 use carvestone_engine::design;
 use carvestone_engine::edit::Edit;
 use carvestone_engine::fields::SetValue;
+use carvestone_engine::fresh::Freshness;
 use carvestone_engine::guide::{Topic, guide_text, unknown_topic};
 use carvestone_engine::health::tags;
 use carvestone_engine::history::{self, HistoryOpts};
@@ -873,6 +874,12 @@ fn run_code(repo: &Repo, command: &CodeCommand, json: bool) -> anyhow::Result<St
     let budget = command.budget();
     Ok(match command {
         CodeCommand::Find { .. } => {
+            // One refresh serves the search and the stale check after it.
+            let gate = match repo.freshness() {
+                Some(gate) => gate.clone(),
+                None => Freshness::new(VOUCHED, false),
+            };
+            let repo = &repo.clone().with_freshness(gate);
             let found = code::find(repo, &q)?;
             // The hits are the files the answer read; the stale ones start a refresh of their repo.
             let files: Vec<String> = found.hits.iter().map(|hit| hit.path.clone()).collect();
@@ -1081,6 +1088,31 @@ fn open_repo(cli_root: Option<&std::path::Path>, start: &std::path::Path) -> any
     Ok(Repo::open(start)?)
 }
 
+/// How long one run trusts an index that was current when it started; a run is far shorter.
+const VOUCHED: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The commands that only read the index, so a running server may vouch for it.
+fn reads_only(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Get { .. }
+            | Command::Brief { .. }
+            | Command::List(_)
+            | Command::Search(_)
+            | Command::Code {
+                command: CodeCommand::Find { .. } | CodeCommand::Outline { .. }
+            }
+    )
+}
+
+/// `repo` with its refresh skipped when a running `stone serve` has just settled the index.
+fn vouched(repo: Repo) -> Repo {
+    match carvestone_engine::served::vouched(&repo.store.layout.root) {
+        Some(history) => repo.with_freshness(Freshness::current(VOUCHED, history)),
+        None => repo,
+    }
+}
+
 /// `STONE_ROOT` when it is set and not empty. It names the store like `--root` does.
 fn stone_root_env() -> Option<PathBuf> {
     std::env::var_os("STONE_ROOT")
@@ -1176,6 +1208,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let repo = open_repo(root.as_deref(), &start)?;
+    let repo = if reads_only(&cli.command) { vouched(repo) } else { repo };
     // Reads still work on a newer store; writes and `check` fail with the same text.
     if let Err(err) = repo.store.check_format() {
         eprintln!("warning: {err}");

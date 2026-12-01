@@ -20,12 +20,34 @@ use carvestone_engine::query::{ListFilter, ListRow};
 use carvestone_engine::search::{SearchQuery, SearchResult, search};
 use carvestone_engine::timeline::{Date, Event, EventKind, TimelineOpts, parse_date, timeline as engine_timeline};
 use carvestone_engine::why::{Why, why as engine_why};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::error::ApiError;
 use crate::extract::{Q, run};
 use crate::ui;
+
+#[derive(Serialize)]
+pub(crate) struct Fresh {
+    /// The history cache holds every commit of every repo.
+    history: bool,
+}
+
+/// Brings the index up to date and answers only when it is, so the caller can read it without
+/// a refresh of its own. Fails while the watcher cannot keep up; the caller then refreshes.
+pub(crate) async fn fresh(State(state): State<AppState>) -> Result<Json<Fresh>, ApiError> {
+    if !state.quiet.wait().await {
+        return Err(ApiError::internal(
+            "files are still changing; refresh the index yourself",
+        ));
+    }
+    let history = run(&state, |repo| match repo.freshness() {
+        Some(gate) => gate.settle(&repo),
+        None => carvestone_engine::refresh::refresh(&repo).map(|report| report.git_complete),
+    })
+    .await?;
+    Ok(Json(Fresh { history }))
+}
 
 /// Hits a search returns when `limit` is absent; the CLI default.
 const SEARCH_LIMIT: usize = 10;

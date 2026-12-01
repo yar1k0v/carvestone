@@ -89,6 +89,8 @@ pub(crate) struct AppState {
     pub native: native::Native,
     /// Remembered read answers; `None` computes every request.
     pub cache: Option<cache::Cache>,
+    /// What the watcher has heard of and not yet indexed.
+    pub quiet: watch::Quiet,
 }
 
 /// Modules whose explain is computed ahead of the first visit.
@@ -122,6 +124,7 @@ fn app(state: AppState) -> Router {
         .route("/api/arch/c4/container", get(routes::arch_c4_container))
         .route("/api/arch/c4/component/{*id}", get(routes::arch_c4_component))
         .route("/api/events", get(events::events))
+        .route("/api/fresh", get(routes::fresh))
         .route("/api/memory", get(memory_api::list))
         .route("/api/memory/{*rest}", axum::routing::post(memory_api::write))
         .fallback(routes::fallback)
@@ -137,6 +140,7 @@ fn local_state(repo: Repo) -> AppState {
         bus: events::Bus::new(),
         native: native::Native::default(),
         cache: None,
+        quiet: watch::Quiet::default(),
     }
 }
 
@@ -243,7 +247,12 @@ pub fn router(repo: Repo) -> Router {
 /// `router` plus a file watcher that feeds `/api/events`; the watcher runs while the guard lives.
 pub fn watched_router(repo: Repo) -> Result<(Router, Watcher), ServerError> {
     let state = local_state(repo);
-    let watcher = watch::start(state.repo.clone(), state.bus.clone(), state.native.clone())?;
+    let watcher = watch::start(
+        state.repo.clone(),
+        state.bus.clone(),
+        state.native.clone(),
+        state.quiet.clone(),
+    )?;
     Ok((app(state), watcher))
 }
 
@@ -270,7 +279,12 @@ pub async fn serve(repo: Repo, opts: ServeOpts) -> Result<(), ServerError> {
     );
     // Held until the server stops; dropping it ends the watcher.
     let _watcher = if opts.watch {
-        Some(watch::start(state.repo.clone(), state.bus.clone(), state.native.clone())?)
+        Some(watch::start(
+            state.repo.clone(),
+            state.bus.clone(),
+            state.native.clone(),
+            state.quiet.clone(),
+        )?)
     } else {
         None
     };
@@ -289,11 +303,15 @@ pub async fn serve(repo: Repo, opts: ServeOpts) -> Result<(), ServerError> {
         open_browser(&url);
     }
     let router = hub::routes(hub, router);
-    axum::serve(listener, router)
+    // One-shot `stone` runs find the server by this mark and let it vouch for the index.
+    carvestone_engine::served::write_mark(local);
+    let served = axum::serve(listener, router)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
-        .await?;
+        .await;
+    carvestone_engine::served::clear_mark(local);
+    served?;
     Ok(())
 }
 

@@ -82,28 +82,34 @@ pub(crate) fn list_files(repo: &Repo, untracked: bool) -> Listing {
         unlisted: Vec::new(),
     };
     let mut asked: BTreeSet<&str> = BTreeSet::new();
+    let mut ask = Vec::new();
     let mut outside = false;
     for prefix in root_prefixes(&repo.store.config.code_roots) {
         let dir = prefix.trim_end_matches('/');
         outside |= repos.repo_of(dir).is_none();
         for one in repos.around(dir) {
-            if !asked.insert(one.dir()) {
-                continue;
+            if asked.insert(one.dir()) {
+                ask.push(one);
             }
-            match one.git().ls_files(untracked) {
-                Ok(found) => listing.paths.extend(found.into_iter().filter_map(|path| {
-                    // A nested repo that is not a submodule shows as `dir/`.
-                    if path.ends_with('/') {
-                        return None;
-                    }
-                    let path = repos.to_root(one, &path);
-                    repos
-                        .repo_of(&path)
-                        .is_some_and(|(owner, _)| owner.dir() == one.dir())
-                        .then_some(path)
-                })),
-                Err(_) => listing.unlisted.push(Some(one.dir().to_string())),
-            }
+        }
+    }
+    // One git process per repo, all at once: a product of nine repos waits for the slowest
+    // listing, not for the sum of them.
+    let listed: Vec<_> = ask.par_iter().map(|one| one.git().ls_files(untracked)).collect();
+    for (one, found) in ask.into_iter().zip(listed) {
+        match found {
+            Ok(found) => listing.paths.extend(found.into_iter().filter_map(|path| {
+                // A nested repo that is not a submodule shows as `dir/`.
+                if path.ends_with('/') {
+                    return None;
+                }
+                let path = repos.to_root(one, &path);
+                repos
+                    .repo_of(&path)
+                    .is_some_and(|(owner, _)| owner.dir() == one.dir())
+                    .then_some(path)
+            })),
+            Err(_) => listing.unlisted.push(Some(one.dir().to_string())),
         }
     }
     if outside {
@@ -710,6 +716,7 @@ fn write_file(
     match parsed {
         Parsed::Code(facts) => {
             insert_code(tx, file_id, &facts)?;
+            relink_inbound(tx, &cand.path, file_id)?;
             pass.names.extend(old.names_changed(&Shape::of(&facts)).cloned());
             // A new Dart file may be the target of an import that found nothing before, and a
             // file with no declarations (a barrel of exports) shows up in no name.
@@ -936,6 +943,33 @@ fn insert_project(tx: &Transaction, file_id: i64, facts: &ProjectFacts) -> Resul
 
 /// Drops one file's rows (edges into it go with its symbols) and notes what
 /// the edges half has to look at. Returns the file's old shape.
+/// Brings back the exact links `forget` set aside for `path`, now `file_id`: each to the one
+/// symbol of the same qualified name and kind, when the site's own symbol still exists. A
+/// target that was renamed or removed gets no link; the next native pass decides about it.
+fn relink_inbound(tx: &Transaction, path: &str, file_id: i64) -> Result<(), EngineError> {
+    let set_aside: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM temp.sqlite_master WHERE name = 'native_inbound'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if set_aside.is_none() {
+        return Ok(());
+    }
+    tx.execute(
+        "INSERT INTO native_edges(src_id, dst_id, kind, name, file_id, line) \
+         SELECT i.src_id, s.id, i.kind, i.name, i.file_id, i.line FROM temp.native_inbound i \
+         JOIN symbols s ON s.file_id = ?2 AND s.qname = i.qname AND s.kind = i.dkind \
+         WHERE i.path = ?1 \
+           AND EXISTS (SELECT 1 FROM symbols src WHERE src.id = i.src_id) \
+           AND (SELECT count(*) FROM symbols t WHERE t.file_id = ?2 AND t.qname = i.qname AND t.kind = i.dkind) = 1",
+        params![path, file_id],
+    )?;
+    tx.execute("DELETE FROM temp.native_inbound WHERE path = ?1", [path])?;
+    Ok(())
+}
+
 fn forget(tx: &Transaction, id: i64, pass: &mut Pass) -> Result<Shape, EngineError> {
     let Some((path, lang)): Option<(String, String)> = tx
         .query_row("SELECT path, lang FROM files WHERE id = ?1", [id], |row| {
@@ -1001,6 +1035,20 @@ fn forget(tx: &Transaction, id: i64, pass: &mut Pass) -> Result<Shape, EngineErr
             }
         }
     }
+    // Exact links from other files into this one would go with its symbols. They are set aside
+    // by the name of their target and come back for the symbols that are still there
+    // (`relink_inbound`): an edit of one file must not undo what the indexer resolved elsewhere.
+    tx.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS native_inbound(src_id, kind, name, file_id, line, path, qname, dkind)",
+        [],
+    )?;
+    tx.execute("DELETE FROM temp.native_inbound WHERE path = ?1", [&path])?;
+    tx.execute(
+        "INSERT INTO temp.native_inbound \
+         SELECT n.src_id, n.kind, n.name, n.file_id, n.line, ?2, d.qname, d.kind \
+         FROM native_edges n JOIN symbols d ON d.id = n.dst_id WHERE d.file_id = ?1 AND n.file_id <> ?1",
+        params![id, path],
+    )?;
     tx.execute(
         "DELETE FROM symbols_fts WHERE rowid IN (SELECT id FROM symbols WHERE file_id = ?1)",
         [id],

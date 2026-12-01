@@ -63,6 +63,10 @@ use crate::code_index::{contains, lang_from, meta_value, set_meta};
 use crate::repo::{EngineError, Repo};
 use crate::repos::Repos;
 
+mod warm;
+
+pub use warm::{Warm, WarmReport};
+
 /// One SDK indexer the pass can run.
 struct Indexer {
     name: &'static str,
@@ -1605,6 +1609,21 @@ pub fn native_running(repo: &Repo) -> bool {
     running_mark(&native_dir(repo)).is_some()
 }
 
+/// The repo folders (`""` is the root repo) where a full pass has work: files that are out of
+/// date, and files only the running language server has resolved since the last pass.
+pub fn native_changed_repos(repo: &Repo) -> Result<Vec<String>, EngineError> {
+    if !native_dir(repo).join(KEPT).exists() {
+        return Ok(Vec::new());
+    }
+    let index = open(repo)?;
+    let repos = repo.repos();
+    let names: BTreeSet<String> = changed_files(index.conn())?
+        .iter()
+        .map(|(path, _)| owner_of(&repos, path).unwrap_or_default().to_string())
+        .collect();
+    Ok(names.into_iter().collect())
+}
+
 /// Whether a pass in the background would bring the native edges up to date: one ran before,
 /// files of its languages changed since, and none runs now.
 pub fn native_due(repo: &Repo) -> Result<bool, EngineError> {
@@ -1705,19 +1724,31 @@ fn code_files(conn: &Connection) -> Result<HashMap<String, (i64, String)>, Engin
     Ok(files)
 }
 
-/// The code files added or replaced since a native run covered their language and directory:
-/// path and language. A file of a language the run never had (a JavaScript config file beside
-/// TypeScript) is no change, as in [`stale_note`].
+/// The code files a full pass has not seen as they are now: added or replaced since a native run
+/// covered their language and directory, whether or not the running language server has
+/// resolved them since. Path and language. A file of a language the run never had (a JavaScript
+/// config file beside TypeScript) is no change, as in [`stale_note`].
 fn changed_files(conn: &Connection) -> Result<Vec<(String, String)>, EngineError> {
-    let mut stmt = conn.prepare(
+    files_without(conn, "n.indexer NOT LIKE '%' || ?1")
+}
+
+/// The changed files whose edges nothing has resolved yet: the ones a warm update takes.
+fn unresolved_files(conn: &Connection) -> Result<Vec<(String, String)>, EngineError> {
+    files_without(conn, "?1 = ?1")
+}
+
+/// The files a run covered by language and directory that have no `native_files` row `kept`
+/// holds for (`?1` is [`warm::WARM`]).
+fn files_without(conn: &Connection, kept: &str) -> Result<Vec<(String, String)>, EngineError> {
+    let mut stmt = conn.prepare(&format!(
         "SELECT f.path, f.lang FROM files f WHERE f.lang IS NOT NULL AND f.lang <> 'project' \
-         AND NOT EXISTS (SELECT 1 FROM native_files n WHERE n.file_id = f.id) \
+         AND NOT EXISTS (SELECT 1 FROM native_files n WHERE n.file_id = f.id AND {kept}) \
          AND EXISTS (SELECT 1 FROM native_runs r \
                      WHERE instr(',' || r.langs || ',', ',' || f.lang || ',') > 0 \
-                       AND (r.base = '' OR substr(f.path, 1, length(r.base) + 1) = r.base || '/'))",
-    )?;
+                       AND (r.base = '' OR substr(f.path, 1, length(r.base) + 1) = r.base || '/'))"
+    ))?;
     let files = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([warm::WARM], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
     Ok(files)
 }
