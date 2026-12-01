@@ -29,6 +29,7 @@ use carvestone_engine::design;
 use carvestone_engine::edit::Edit;
 use carvestone_engine::fields::SetValue;
 use carvestone_engine::fresh::Freshness;
+use carvestone_engine::graph_query::{self, GraphShape};
 use carvestone_engine::guide::{Topic, guide_text, unknown_topic};
 use carvestone_engine::health::tags;
 use carvestone_engine::history::{self, HistoryOpts};
@@ -131,6 +132,11 @@ enum Command {
     List(ListArgs),
     /// Find sections by words: `<id>#<anchor>  L<lines>  <type>  <snippet>` per hit.
     Search(SearchArgs),
+    /// Ask the graph anything in Cypher, through Relate (relatedb.ai) when it is installed. With no statement, list the node labels and relationship types.
+    Query {
+        /// One Cypher statement, such as "MATCH (a:Symbol {name: 'main'})-[:CALLS]->(b:Symbol) RETURN b.name, b.path".
+        cypher: Option<String>,
+    },
     /// Find a name in the code, or outline a file.
     Code {
         #[command(subcommand)]
@@ -1088,6 +1094,28 @@ fn open_repo(cli_root: Option<&std::path::Path>, start: &std::path::Path) -> any
     Ok(Repo::open(start)?)
 }
 
+/// The labels and relationship types of the graph, with what every node and link carries.
+fn render_shape(shape: &GraphShape, json: bool) -> anyhow::Result<String> {
+    if json {
+        let counts = |list: &[(String, usize)]| -> serde_json::Map<String, serde_json::Value> {
+            list.iter().map(|(name, n)| (name.clone(), (*n).into())).collect()
+        };
+        let value = serde_json::json!({"labels": counts(&shape.labels), "types": counts(&shape.types)});
+        return Ok(with_newline(serde_json::to_string_pretty(&value)?));
+    }
+    let line = |list: &[(String, usize)]| {
+        list.iter()
+            .map(|(name, n)| format!("{name} {n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    Ok(format!(
+        "node labels: {}\nrelationship types: {}\nnodes carry id, name, path, line_start, line_end; relationships carry source\nexample: stone query \"MATCH (a:Symbol {{name: 'main'}})-[:CALLS]->(b:Symbol) RETURN b.name, b.path\"\n",
+        line(&shape.labels),
+        line(&shape.types)
+    ))
+}
+
 /// How long one run trusts an index that was current when it started; a run is far shorter.
 const VOUCHED: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -1099,6 +1127,7 @@ fn reads_only(command: &Command) -> bool {
             | Command::Brief { .. }
             | Command::List(_)
             | Command::Search(_)
+            | Command::Query { .. }
             | Command::Code {
                 command: CodeCommand::Find { .. } | CodeCommand::Outline { .. }
             }
@@ -1319,6 +1348,13 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 print!("{}", lean::fit_lines(if cli.json { None } else { args.budget }, &text));
             }
         }
+        Command::Query { cypher } => match cypher {
+            Some(cypher) => print!(
+                "{}",
+                with_newline(graph_query::query(&repo, &cypher, cli.json)?.trim_end().to_string())
+            ),
+            None => print!("{}", render_shape(&graph_query::shape(&repo)?, cli.json)?),
+        },
         Command::Search(args) => {
             let query = SearchQuery {
                 text: args.query.join(" "),

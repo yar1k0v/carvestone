@@ -45,6 +45,7 @@ pub mod export;
 pub mod fields;
 pub mod fresh;
 pub mod git_cache;
+pub mod graph_query;
 pub mod guide;
 pub mod health;
 pub mod history;
