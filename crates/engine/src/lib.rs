@@ -28,6 +28,7 @@ pub mod code_graph;
 pub mod code_index;
 mod code_map;
 pub mod code_native;
+pub mod code_near;
 mod code_rank;
 pub mod code_short;
 pub mod code_symbol;

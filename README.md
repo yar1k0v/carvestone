@@ -3,18 +3,23 @@
 
   # Carvestone
 
-  Your project's plan, docs, architecture and code graph, linked in one git repo, for people and AI agents.
+  **Your project's plan, docs, architecture and code graph in one git repo: one binary, plain markdown, no server to run.**
+
+  [![CI](https://github.com/yar1k0v/carvestone/actions/workflows/ci.yml/badge.svg)](https://github.com/yar1k0v/carvestone/actions/workflows/ci.yml)
+  [![Release](https://img.shields.io/github/v/release/yar1k0v/carvestone)](https://github.com/yar1k0v/carvestone/releases)
+  [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+
+  [Install](#install) · [First run](#first-run) · [Ask the code](#ask-the-code) · [For agents](#for-agents) · [Languages](#languages)
 </div>
-
-[![CI](https://github.com/yar1k0v/carvestone/actions/workflows/ci.yml/badge.svg)](https://github.com/yar1k0v/carvestone/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/yar1k0v/carvestone)](https://github.com/yar1k0v/carvestone/releases)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
-
-The CLI is `stone`. Tasks, docs and architecture are markdown files in your repo. The code graph is derived from your source and kept out of git.
 
 ![The board: tasks by status, with their milestone and component](assets/screenshot-board.png)
 
-![The architecture view: a C4 container diagram drawn from the items in stone/arch](assets/screenshot-architecture.png)
+Carvestone keeps what a project knows next to its code, for people and AI agents. The CLI is `stone`.
+
+- **Plain files.** Tasks, docs, decisions and architecture are markdown in a `stone/` folder, reviewed and versioned like code.
+- **A derived code graph.** Symbols, calls and dependencies are read from your source into a local SQLite index that stays out of git.
+- **Linked.** A task points at a code symbol, a doc shows the component it describes, and a commit names the task and decision behind it.
+- **Offline.** A single binary with the web UI inside. No account and no service to deploy.
 
 ## What you get
 
@@ -25,17 +30,82 @@ The CLI is `stone`. Tasks, docs and architecture are markdown files in your repo
 | Architecture | Systems, containers and components that own code, drawn as C4 |
 | Code graph | Symbols, dependencies, modules, impact and paths |
 
-The claim is the links between the parts. A task points at a code symbol, a doc shows the component it describes, and a commit names the task and decision behind it.
+![The architecture view: a C4 container diagram drawn from the items in stone/arch](assets/screenshot-architecture.png)
+
+## Ask the code
+
+Three commands answer most questions about a codebase. The outputs below are from this repo, shortened.
+
+**Where is a name defined, and what uses it?**
+
+```text
+$ stone code find resolve_target --limit 3
+resolve_target  · 1 definition · 6 calls · 8 references · 12 docs
+
+definitions
+  crates/engine/src/code.rs:268-380   function  pub(crate) fn resolve_target(repo: &Repo, conn: &Connection, input: &str) -> Result<Target, EngineError>
+
+calls
+  crates/engine/src/code.rs:500         in code::edge_query
+  crates/engine/src/code.rs:688         in code::outline
+  crates/engine/src/code_graph.rs:363   in code_graph::impact
+
++ functions that call these callers: 7 (2 steps), 10 (3 steps)  --callers to list
+```
+
+**Not sure of the name?** Describe it, or write it from memory. When no definition matches, `find` lists the closest names.
+
+```text
+$ stone code find "resolve target path"
+no matches for "resolve target path"
+
+closest names
+  crates/engine/src/code.rs:268  function resolve_target
+  crates/graph/src/resolve_python.rs:133  type Target
+  crates/git/src/show.rs:50  method resolve_hooks_path
+```
+
+**What is in a file or a folder?** An outline is a small fraction of the file's size. A path may leave out its start when the rest names one file.
+
+```text
+$ stone code outline crates/git/src
+crates/git/src/
+  file blame.rs  (5 declarations)  L1-77
+  file lib.rs  (28 declarations)  L1-301
+  file log.rs  (18 declarations)  L1-279
+  file show.rs  (6 declarations)  L1-59
+  file work.rs  (8 declarations)  L1-119
+```
+
+**Why is this code the way it is?** `history` joins the commits to the tasks and decisions behind them, and lists the files that change together with this one.
+
+```text
+$ stone history crates/engine/src/why.rs
+crates/engine/src/why.rs  arch/carvestone/stone/engine
+commits:
+  3052bdb  2026-11-12  fix(engine): why on a missing file says the file does not exist
+tasks:
+  CS-258  done  why on a missing file says the file does not exist  via trailer  1 commit
+decisions:
+  ADR-26  accepted  Stone does not use Relate; SQLite stays the only store  via task
+changes with:
+  crates/cli/src/main.rs  3 commits
+  crates/engine/src/tiers.rs  3 commits
+```
 
 | Command | Answers |
 | --- | --- |
-| `stone history <path>[:line]` | Which commits, tasks, plans and decisions stand behind this code |
+| `stone code find <name or words>` | Every occurrence of a name, labelled; the closest names when nothing is defined under it |
+| `stone code find <name> --callers` | What calls the callers, up to 3 steps away |
+| `stone code outline <file, folder or type>` | What it declares, with line ranges |
+| `stone history <path>[:line]` | Which commits, tasks, plans and decisions stand behind this code, and what changes with it |
 | `stone history <id>` | How an item changed, with diffs |
 | `stone history` | What was done, decided and changed, newest first |
 | `stone brief <id>` | The task pack, with the finished tasks that made the same kind of change |
-| `stone code find <name>`, `stone code outline <file>` | Every occurrence of a name, and what a file declares |
 
 Commit trailers (`Refs: CS-12`, `Plan: plans/x`, `Decision: ADR-7`) tie commits to items. `stone commit-msg` prints them.
+
+⚠ A `call` in `find` is matched by name. `stone code native` adds compiler-exact edges for the built-in languages.
 
 ## Install
 

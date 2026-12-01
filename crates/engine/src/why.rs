@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::check_links::{CodeLink, CodeResolver};
+use crate::code_near::{PathGuess, guess_path};
 use crate::git_cache::{cached_blame, ensure_filled};
 use crate::owner::arch_elements;
 use crate::refresh::refresh;
@@ -272,6 +273,22 @@ fn count_lines(bytes: &[u8]) -> u32 {
 pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) -> Result<Why, EngineError> {
     let root = repo.store.layout.root.clone();
     let path = relative_path(&root, path)?;
+    // `git add` cannot help a path that is not on disk; the index may know what was meant.
+    if !root.join(&path).exists() {
+        let index = repo.index()?;
+        let closest = match guess_path(index.conn(), &path)? {
+            PathGuess::One(found) if found != path => return why(repo, &found, line, budget),
+            PathGuess::One(_) => Vec::new(),
+            PathGuess::Several(paths) | PathGuess::Closest(paths) => paths,
+        };
+        if closest.is_empty() {
+            return Err(EngineError::Invalid(format!("{path} does not exist; check the path")));
+        }
+        return Err(EngineError::Invalid(format!(
+            "{path} does not exist; closest: {}",
+            closest.join(", ")
+        )));
+    }
     // Git speaks in the paths of the repo that holds the file; everything stored stays root-relative.
     let repos = repo.repos();
     let Some((one, inner)) = repos.repo_of(&path) else {
@@ -283,10 +300,6 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
     };
     let git = one.git();
     if !git.is_tracked(&inner)? {
-        // `git add` cannot help a path that is not on disk.
-        if !root.join(&path).exists() {
-            return Err(EngineError::Invalid(format!("{path} does not exist; check the path")));
-        }
         return Err(EngineError::Invalid(format!(
             "{path} is not tracked by git; run `git add`"
         )));

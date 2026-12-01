@@ -2967,7 +2967,10 @@ fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow
     }
     let note = result.note.as_deref();
     if result.hits.is_empty() && result.collapsed_docs.is_empty() {
-        return Ok(format!("no matches for \"{}\"\n{}", result.query, code_tail(None, note)));
+        let mut out = format!("no matches for \"{}\"\n", result.query);
+        out.push_str(&near_block(result, "closest names"));
+        out.push_str(&code_tail(None, note));
+        return Ok(out);
     }
     let summary: Vec<String> = result
         .counts
@@ -3045,11 +3048,27 @@ fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow
         if let Some(caveat) = &result.caveat {
             out.push_str(&format!("\n{caveat}\n"));
         }
+        out.push_str(&near_block(result, "no definition has this name; closest names"));
         let dropped: Vec<String> = result.hits[kept..].iter().map(Occurrence::line).collect();
         let left = cli_left(result.left_out.as_ref(), "results", &dropped.join("\n"));
         out.push_str(&code_tail(left.as_ref(), note));
         out
     }))
+}
+
+/// The names closest to a query that matched no definition, under `title`; empty when there are none.
+fn near_block(result: &FindResult, title: &str) -> String {
+    if result.near.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("\n{title}\n");
+    for near in &result.near {
+        out.push_str(&format!(
+            "  {}:{}  {} {}\n",
+            near.path, near.line, near.kind, near.symbol
+        ));
+    }
+    out
 }
 
 /// The lines of one label: definitions as `path:a-b  kind  signature`; calls, references, strings

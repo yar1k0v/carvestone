@@ -3,6 +3,7 @@ import type { Caller } from "./Caller";
 import type { DocFile } from "./DocFile";
 import type { FindCounts } from "./FindCounts";
 import type { LeftOut } from "./LeftOut";
+import type { Near } from "./Near";
 import type { Occurrence } from "./Occurrence";
 
 export type FindResult = { query: string, counts: FindCounts, 
@@ -40,6 +41,10 @@ callers_omitted?: number,
  * those 3 away. Empty when there are none.
  */
 caller_steps?: Array<number>, 
+/**
+ * Set when no definition matched: the names closest to the words, best first.
+ */
+near?: Array<Near>, 
 /**
  * What a `call` is, set when calls are listed.
  */

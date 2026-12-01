@@ -10,6 +10,7 @@ use serde::Serialize;
 use crate::code_find;
 use crate::code_gap;
 use crate::code_index::{building_note, still_building_note};
+use crate::code_near::{self, PathGuess};
 pub use crate::code_find::FindResult;
 use crate::code_rank::rank;
 use crate::refresh::{BATCH_FILES, refresh_in};
@@ -200,10 +201,72 @@ fn repo_relative(repo: &Repo, text: &str) -> String {
     }
 }
 
+/// The target as the index names it: forward slashes, repo-relative, without the quotes and doubled
+/// slashes a pasted or joined path carries.
+fn target_text(repo: &Repo, input: &str) -> String {
+    let mut text = input.trim().replace('\\', "/").replace(['\'', '"'], "");
+    let unc = text.starts_with("//");
+    while text[usize::from(unc)..].contains("//") {
+        let (head, rest) = text.split_at(usize::from(unc));
+        text = format!("{head}{}", rest.replace("//", "/"));
+    }
+    repo_relative(repo, &text)
+}
+
+/// A folder as an outline: its indexed files, each with how much it declares. `None` when `folder`
+/// holds no indexed file.
+fn folder_outline(conn: &Connection, folder: &str, limit: usize) -> Result<Option<Outline>, EngineError> {
+    let mut stmt = conn.prepare(
+        "SELECT f.path, count(s.id), coalesce(max(s.line_end), 1) FROM files f \
+         LEFT JOIN symbols s ON s.file_id = f.id AND s.kind NOT IN ('file', 'module') \
+         WHERE f.lang IS NOT NULL AND f.path GLOB ?1 GROUP BY f.id ORDER BY f.path",
+    )?;
+    let pattern = format!("{}/*", escape_glob(folder));
+    let mut entries: Vec<OutlineEntry> = stmt
+        .query_map([pattern], |row| {
+            let path: String = row.get(0)?;
+            let declared: u32 = row.get(1)?;
+            let name = path[folder.len() + 1..].to_string();
+            let s = if declared == 1 { "" } else { "s" };
+            let short = format!("{name}  ({declared} declaration{s})");
+            Ok(OutlineEntry {
+                qname: path,
+                name,
+                kind: "file".to_string(),
+                signature: short.clone(),
+                short,
+                modifiers: Vec::new(),
+                test: false,
+                lines: [1, row.get(2)?],
+                depth: 0,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    let limit = if limit == 0 { usize::MAX } else { limit };
+    let omitted = entries.len().saturating_sub(limit);
+    let dropped: Vec<String> = entries[limit.min(entries.len())..]
+        .iter()
+        .map(OutlineEntry::line)
+        .collect();
+    entries.truncate(limit);
+    Ok(Some(Outline {
+        query: folder.to_string(),
+        path: format!("{folder}/"),
+        entries,
+        omitted,
+        left_out: tiers::left_out("entries", &dropped),
+        note: still_building_note(conn)?,
+        gap: None,
+    }))
+}
+
 /// A qualified name, a unique plain name, a path, or `path:line`; a bare name shared by a module and one
 /// other symbol resolves to both, and by a module and two or more others to the module alone.
 pub(crate) fn resolve_target(repo: &Repo, conn: &Connection, input: &str) -> Result<Target, EngineError> {
-    let text = repo_relative(repo, &input.trim().replace('\\', "/"));
+    let text = target_text(repo, input);
     if text.is_empty() {
         return Err(EngineError::Invalid(
             "give a symbol, a file path or path:line".to_string(),
@@ -268,9 +331,45 @@ pub(crate) fn resolve_target(repo: &Repo, conn: &Connection, input: &str) -> Res
     }
     let names = tail_names(conn, &text)?;
     match names.as_slice() {
-        [] => Err(EngineError::Invalid(format!(
-            "no symbol or file matches `{text}`; try `stone code find {text}`"
-        ))),
+        [] => {
+            if text.contains('/') {
+                match code_near::guess_path(conn, &text)? {
+                    PathGuess::One(path) => {
+                        if let Some(file_id) = file_id_of(conn, &path)? {
+                            return file_target(conn, &path, file_id);
+                        }
+                    }
+                    PathGuess::Several(paths) => {
+                        return Err(EngineError::Invalid(format!(
+                            "several files end with `{text}`: {}; give more of the path",
+                            paths.join(", ")
+                        )));
+                    }
+                    PathGuess::Closest(paths) if !paths.is_empty() => {
+                        return Err(EngineError::Invalid(format!(
+                            "no file matches `{text}`; closest: {}",
+                            paths.join(", ")
+                        )));
+                    }
+                    PathGuess::Closest(_) => {}
+                }
+            } else {
+                let close: Vec<String> = code_near::near(conn, &text, None)?
+                    .into_iter()
+                    .take(3)
+                    .map(|near| format!("{} ({}:{})", near.symbol, near.path, near.line))
+                    .collect();
+                if !close.is_empty() {
+                    return Err(EngineError::Invalid(format!(
+                        "no symbol or file matches `{text}`; closest: {}",
+                        close.join(", ")
+                    )));
+                }
+            }
+            Err(EngineError::Invalid(format!(
+                "no symbol or file matches `{text}`; try `stone code find {text}`"
+            )))
+        }
         [qname] => Ok(Target {
             ids: ids_where(conn, "SELECT id FROM symbols WHERE qname = ?1 ORDER BY id", qname)?,
             label: qname.clone(),
@@ -578,6 +677,14 @@ struct OutlineRow {
 pub fn outline(repo: &Repo, q: &CodeQuery) -> Result<Outline, EngineError> {
     let index = open(repo)?;
     let conn = index.conn();
+    let folder = target_text(repo, &q.target);
+    let folder = folder.trim_end_matches('/');
+    if !folder.is_empty()
+        && file_id_of(conn, folder)?.is_none()
+        && let Some(outline) = folder_outline(conn, folder, q.limit)?
+    {
+        return Ok(outline);
+    }
     let target = resolve_target(repo, conn, &q.target)?;
     let file_id = match target.file_id {
         Some(file_id) => file_id,

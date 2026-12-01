@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::code::{CodeQuery, effective_limit, escape_glob, escape_like};
 use crate::code_index::{list_files, still_building_note};
+use crate::code_near::{self, Near};
 use crate::code_rank::is_test_path;
 use crate::repo::{EngineError, Repo};
 use crate::tiers;
@@ -179,6 +180,10 @@ pub struct FindResult {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<u32>>", optional))]
     pub caller_steps: Vec<u32>,
+    /// Set when no definition matched: the names closest to the words, best first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Near>>", optional))]
+    pub near: Vec<Near>,
     /// What a `call` is, set when calls are listed.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -196,8 +201,8 @@ fn is_zero_usize(n: &usize) -> bool {
 // ---------------------------------------------------------------- words
 
 /// One piece of an identifier: `Fleet`, `Snapshot` in `FleetSnapshot`.
-struct Part {
-    text: String,
+pub(crate) struct Part {
+    pub(crate) text: String,
     start: usize,
     end: usize,
     token: usize,
@@ -281,7 +286,7 @@ fn is_token_char(c: char) -> bool {
 
 /// The parts of every identifier in `text`, lowercase: split at `_`, at a lower-to-upper change
 /// (`fleetSnapshot`), before the last capital of an acronym (`XMLHttp`) and between letters and digits.
-fn line_parts(text: &str) -> Vec<Part> {
+pub(crate) fn line_parts(text: &str) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut token = 0;
     let chars: Vec<(usize, char)> = text.char_indices().collect();
@@ -616,7 +621,7 @@ fn definitions(
 }
 
 /// `StatsEndpoints.GetFleetSnapshot` from a long qualified name: its last two segments.
-fn short_qname(qname: &str) -> String {
+pub(crate) fn short_qname(qname: &str) -> String {
     let qname = qname.rsplit('#').next().unwrap_or(qname);
     let mut cuts: Vec<(usize, usize)> = Vec::new();
     let bytes = qname.as_bytes();
@@ -1053,6 +1058,11 @@ pub(crate) fn find(repo: &Repo, conn: &Connection, q: &CodeQuery, kind: Option<&
         hits = kept;
     }
     let caveat = hits.iter().any(|h| h.label == "call").then(|| CALL_CAVEAT.to_string());
+    let near = if defs.is_empty() {
+        code_near::near(conn, text, kind)?
+    } else {
+        Vec::new()
+    };
     Ok(FindResult {
         query: text.to_string(),
         counts,
@@ -1064,6 +1074,7 @@ pub(crate) fn find(repo: &Repo, conn: &Connection, q: &CodeQuery, kind: Option<&
         callers,
         callers_omitted,
         caller_steps,
+        near,
         caveat,
         note: still_building_note(conn)?,
     })
