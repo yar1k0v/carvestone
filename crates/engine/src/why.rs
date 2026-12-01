@@ -22,6 +22,8 @@ use crate::tiers;
 
 /// Commits listed when no line is given.
 const RECENT: usize = 5;
+/// How many files that change together with the target are listed.
+const CO_CHANGES: usize = 5;
 
 /// A commit that explains the file or line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -48,6 +50,15 @@ pub struct Related {
     pub commits: u32,
 }
 
+/// A file that commits change together with this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CoChange {
+    pub path: String,
+    /// Commits that touched both files.
+    pub commits: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Why {
@@ -59,6 +70,10 @@ pub struct Why {
     pub plans: Vec<Related>,
     pub decisions: Vec<Related>,
     pub docs: Vec<Related>,
+    /// Files that usually change in the same commit, most often first; for a whole file only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<CoChange>>", optional))]
+    pub changes_with: Vec<CoChange>,
     /// `component` or `path` when the commits named nothing; absent otherwise.
     pub fallback: Option<String>,
     /// The clone is shallow, so older commits are missing.
@@ -113,6 +128,7 @@ impl Why {
         block(&mut out, "plans", self.plans.iter().map(related_line));
         block(&mut out, "decisions", self.decisions.iter().map(related_line));
         block(&mut out, "docs", self.docs.iter().map(related_line));
+        block(&mut out, "changes with", self.changes_with.iter().map(co_change_line));
         if let Some(left) = &self.left_out {
             out.push(tiers::left_out_line(left, false, "--budget"));
         }
@@ -130,9 +146,10 @@ impl Why {
         let mut dropped: Vec<String> = Vec::new();
         while self.cost() > budget {
             let line = self
-                .docs
+                .changes_with
                 .pop()
-                .map(|r| related_line(&r))
+                .map(|c| co_change_line(&c))
+                .or_else(|| self.docs.pop().map(|r| related_line(&r)))
                 .or_else(|| self.plans.pop().map(|r| related_line(&r)))
                 .or_else(|| self.decisions.pop().map(|r| related_line(&r)))
                 .or_else(|| self.commits.pop().map(|c| commit_line(&c)))
@@ -168,6 +185,37 @@ fn commit_line(c: &CommitRef) -> String {
         c.author,
         c.subject
     )
+}
+
+fn co_change_line(c: &CoChange) -> String {
+    format!("{}  {} commits", c.path, c.commits)
+}
+
+/// The files that at least two commits changed together with `path` (root-relative, as the
+/// index stores it) in the repo `dir`, most often first. A commit that touches more than 30 files pairs nothing,
+/// a merge commit is not counted (it repeats the commits it merges), and a file that is gone is
+/// left out.
+fn changes_with(conn: &Connection, root: &Path, dir: &str, path: &str) -> Result<Vec<CoChange>, EngineError> {
+    let mut stmt = conn.prepare(
+        "SELECT b.path, count(DISTINCT a.sha) AS n FROM commit_files a \
+         JOIN (SELECT sha FROM commit_files WHERE repo = ?1 GROUP BY sha HAVING count(*) <= 30) small \
+           ON small.sha = a.sha \
+         JOIN commits c ON c.repo = a.repo AND c.sha = a.sha AND instr(trim(c.parents), ' ') = 0 \
+         JOIN commit_files b ON b.repo = a.repo AND b.sha = a.sha AND b.path <> a.path \
+         WHERE a.repo = ?1 AND a.path = ?2 GROUP BY b.path HAVING n >= 2 ORDER BY n DESC, b.path LIMIT 30",
+    )?;
+    let rows = stmt.query_map([dir, path], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)))?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (path, commits) = row?;
+        if root.join(&path).is_file() {
+            found.push(CoChange { path, commits });
+        }
+        if found.len() == CO_CHANGES {
+            break;
+        }
+    }
+    Ok(found)
 }
 
 fn related_line(r: &Related) -> String {
@@ -284,6 +332,10 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
     let conn = index.conn();
 
     let (commits, named) = commits_named(conn, one.dir(), &shas, uncommitted)?;
+    let changes_with = match line {
+        None => changes_with(conn, &root, one.dir(), &path)?,
+        Some(_) => Vec::new(),
+    };
     let (mut lists, mut task_entries) = trailer_lists(&snapshot, named);
 
     let mut problems = Vec::new();
@@ -336,6 +388,7 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
         plans: lists.plans,
         decisions: lists.decisions,
         docs: lists.docs,
+        changes_with,
         fallback,
         shallow,
         truncated: false,

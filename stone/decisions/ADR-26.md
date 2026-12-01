@@ -1,37 +1,46 @@
 ---
 type: decision
-title: Relate is an optional query engine over the stone graph
+title: Stone does not use Relate; SQLite stays the only store
 status: accepted
 created: 2026-12-01T17:22:18+00:00
-generated: { by: claude-code, at: '2026-12-01T17:22:20+00:00' }
+generated: { by: claude-code, at: '2026-12-01T17:56:54+00:00' }
 links: [ADR-25, ADR-9]
 ---
 
 ## Context
 
-- Relate 1.5.0 (relatedb.ai, Neo4j) is an embedded Cypher graph database. Its code importers read commits, folders and file text; none reads functions, calls or references (checked 2026-12-01).
-- With stone's `nodes` and `rels` views loaded into it (9159 nodes, 27317 links, 1.1 s), one Cypher query returned a six-step call chain. Stone has no command for that since `path` and `impact` were removed.
-- Relate also has vector search and a memory model with sources and replaced facts; stone has neither. Neither was tested.
-- Both Relate importers run on macOS and Linux only; the database itself runs on Windows.
+- Relate 1.5.0 (relatedb.ai, Neo4j) is an embedded Cypher graph database, Apache-2.0, with a Rust crate.
+- The owner rejected SQLite as storage with a Relate copy for queries (two copies of one graph), then asked for a full measurement before choosing an engine.
+- Measured on the aconnect index 2026-12-01, both engines in-process and warm: SQLite was faster on every timed read and on updates.
+
+| Measure | SQLite | Relate, whole index | Relate, graph only |
+| --- | --- | --- | --- |
+| Start to first answer | 2.5 ms | 3450 ms | 490 ms |
+| Process memory | 7-10 MB | 758 MB | 188 MB |
+| Symbol by name | 0.005 ms | 0.058 ms | |
+| Callers of one symbol | 0.14 ms | 0.49 ms | |
+| Callers to depth 5 | 0.81 ms | 2.6 ms | 2.8 ms |
+| Full-text over symbols | 0.03-1.3 ms | 316-335 ms | 371 ms |
+| Rewrite one file | 8.8 ms | 22 ms | |
+
+- Plain in-memory maps of the call edges answer the graph questions in 0.001-0.02 ms.
+- The relate crate needs Rust 1.99 (stone builds with 1.89), adds 119 crates, and allows one writing process per store.
 
 ## Decision
 
-- Relate covers stone's gaps as an optional engine: stone uses it when it is installed and works as today when it is not, the way it uses rust-analyzer.
-- Stone stays the source of the graph. It writes the graph to a Relate file under `.stone/`, rebuilt when the graph changed.
-- `stone query "<Cypher>"` runs the statement read-only against that file. Without Relate it names the install command.
-- SQLite stays the store on disk.
-- Order: `stone query` first, then search by meaning, then memory with sources and replaced facts.
+- Stone does not use Relate. SQLite on disk plus the graph held in memory by the resident process (ADR-25) stays the only store.
+- `stone query` and the exported Relate file are removed.
+- Path questions are answered from the in-memory graph; search by meaning, if wanted, is added inside SQLite.
 
 ## Consequences
 
-- ⚠ Not verified: Relate's Rust library inside stone on Windows. Building it in is a later step, taken only if the speed of the optional form is not enough.
-- ⚠ Relate sends anonymous usage metrics unless `relate telemetry off` was run.
-- Agents must know the labels and relationship types to write Cypher; `stone query` with no statement lists them.
+- Stone gives up Cypher as a question language and Relate's built-in vector search, hybrid search and agent-memory model.
+- Not measured: vector search, a project with call chains deeper than 5 (aconnect has none deeper).
 
 Rejected:
 
 | Option | Why not |
 | --- | --- |
-| Replace SQLite with Relate | Large rewrite, no measured gain for building the graph |
-| Build Relate in now | A dependency on a young library, not verified on Windows |
-| Rebuild path and impact commands in stone | Fixed commands again; Cypher answers questions nobody listed |
+| SQLite as storage with a Relate copy for queries | Two copies of one graph; the owner rejected it |
+| Relate as a swappable second engine | Every operation written twice for an engine that was slower on everything measured |
+| Relate only | Slower, 3.45 s start, 758 MB, one writer |

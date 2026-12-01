@@ -33,6 +33,8 @@ pub struct CodeQuery {
     pub kind: Option<String>,
     /// `find`: list the doc lines too, not a count of doc files.
     pub docs: bool,
+    /// `find`: list what calls the callers, not a count of them.
+    pub callers: bool,
     /// Drop inferred edges.
     pub exact_only: bool,
     pub limit: usize,

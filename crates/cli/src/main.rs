@@ -29,7 +29,6 @@ use carvestone_engine::design;
 use carvestone_engine::edit::Edit;
 use carvestone_engine::fields::SetValue;
 use carvestone_engine::fresh::Freshness;
-use carvestone_engine::graph_query::{self, GraphShape};
 use carvestone_engine::guide::{Topic, guide_text, unknown_topic};
 use carvestone_engine::health::tags;
 use carvestone_engine::history::{self, HistoryOpts};
@@ -132,11 +131,6 @@ enum Command {
     List(ListArgs),
     /// Find sections by words: `<id>#<anchor>  L<lines>  <type>  <snippet>` per hit.
     Search(SearchArgs),
-    /// Ask the graph anything in Cypher, through Relate (relatedb.ai) when it is installed. With no statement, list the node labels and relationship types.
-    Query {
-        /// One Cypher statement, such as "MATCH (a:Symbol {name: 'main'})-[:CALLS]->(b:Symbol) RETURN b.name, b.path".
-        cypher: Option<String>,
-    },
     /// Find a name in the code, or outline a file.
     Code {
         #[command(subcommand)]
@@ -794,6 +788,10 @@ enum CodeCommand {
         /// property is a method.
         #[arg(long)]
         kind: Option<String>,
+        /// List what calls the callers, from the graph: the functions 2 and 3 calls away from the
+        /// definition, not a count of them.
+        #[arg(long)]
+        callers: bool,
         #[command(flatten)]
         opts: CodeOpts,
     },
@@ -860,6 +858,7 @@ impl CodeCommand {
             depth,
             kind,
             docs: matches!(self, CodeCommand::Find { docs: true, .. }),
+            callers: matches!(self, CodeCommand::Find { callers: true, .. }),
             exact_only: opts.exact,
             limit: opts.limit,
             budget: if json { opts.budget } else { None },
@@ -1094,28 +1093,6 @@ fn open_repo(cli_root: Option<&std::path::Path>, start: &std::path::Path) -> any
     Ok(Repo::open(start)?)
 }
 
-/// The labels and relationship types of the graph, with what every node and link carries.
-fn render_shape(shape: &GraphShape, json: bool) -> anyhow::Result<String> {
-    if json {
-        let counts = |list: &[(String, usize)]| -> serde_json::Map<String, serde_json::Value> {
-            list.iter().map(|(name, n)| (name.clone(), (*n).into())).collect()
-        };
-        let value = serde_json::json!({"labels": counts(&shape.labels), "types": counts(&shape.types)});
-        return Ok(with_newline(serde_json::to_string_pretty(&value)?));
-    }
-    let line = |list: &[(String, usize)]| {
-        list.iter()
-            .map(|(name, n)| format!("{name} {n}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    Ok(format!(
-        "node labels: {}\nrelationship types: {}\nnodes carry id, name, path, line_start, line_end; relationships carry source\nexample: stone query \"MATCH (a:Symbol {{name: 'main'}})-[:CALLS]->(b:Symbol) RETURN b.name, b.path\"\n",
-        line(&shape.labels),
-        line(&shape.types)
-    ))
-}
-
 /// How long one run trusts an index that was current when it started; a run is far shorter.
 const VOUCHED: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -1127,7 +1104,6 @@ fn reads_only(command: &Command) -> bool {
             | Command::Brief { .. }
             | Command::List(_)
             | Command::Search(_)
-            | Command::Query { .. }
             | Command::Code {
                 command: CodeCommand::Find { .. } | CodeCommand::Outline { .. }
             }
@@ -1348,13 +1324,6 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 print!("{}", lean::fit_lines(if cli.json { None } else { args.budget }, &text));
             }
         }
-        Command::Query { cypher } => match cypher {
-            Some(cypher) => print!(
-                "{}",
-                with_newline(graph_query::query(&repo, &cypher, cli.json)?.trim_end().to_string())
-            ),
-            None => print!("{}", render_shape(&graph_query::shape(&repo)?, cli.json)?),
-        },
         Command::Search(args) => {
             let query = SearchQuery {
                 text: args.query.join(" "),
@@ -3044,6 +3013,34 @@ fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow
             if folded {
                 out.push_str(&fold());
             }
+        }
+        let mut step = 0;
+        for caller in &result.callers {
+            if caller.steps != step {
+                step = caller.steps;
+                out.push_str(&format!("\ncallers {step} steps away\n"));
+            }
+            let inferred = if caller.exact { "" } else { "  (inferred)" };
+            out.push_str(&format!(
+                "  {}:{}  {}{inferred}\n",
+                caller.path, caller.line, caller.symbol
+            ));
+        }
+        if result.callers_omitted > 0 {
+            out.push_str(&format!("  + {} more callers; raise --limit\n", result.callers_omitted));
+        }
+        if result.callers.is_empty() && !result.caller_steps.is_empty() {
+            let steps: Vec<String> = result
+                .caller_steps
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| **n > 0)
+                .map(|(i, n)| format!("{n} ({} steps)", i + 2))
+                .collect();
+            out.push_str(&format!(
+                "\n+ functions that call these callers: {}  --callers to list\n",
+                steps.join(", ")
+            ));
         }
         if let Some(caveat) = &result.caveat {
             out.push_str(&format!("\n{caveat}\n"));

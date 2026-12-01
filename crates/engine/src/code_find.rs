@@ -121,6 +121,21 @@ impl FindCounts {
     }
 }
 
+/// A function that reaches a definition through other functions, from the graph's call links.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Caller {
+    /// The calling symbol, short: `StatsEndpoints.GetFleetSnapshot`.
+    pub symbol: String,
+    pub path: String,
+    /// The line the calling symbol starts on.
+    pub line: u32,
+    /// Calls between it and the definition; 2 is a caller of a caller.
+    pub steps: u32,
+    /// Every link of its shortest route is proven; none is inferred from a name.
+    pub exact: bool,
+}
+
 /// A doc file the answer folded into a count; `--docs` lists its lines.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -151,6 +166,19 @@ pub struct FindResult {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DocFile>>", optional))]
     pub collapsed_docs: Vec<DocFile>,
+    /// With `callers`: what calls the callers, nearest first, then by path and line.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Caller>>", optional))]
+    pub callers: Vec<Caller>,
+    /// Callers the limit left out.
+    #[serde(skip_serializing_if = "is_zero_usize")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+    pub callers_omitted: usize,
+    /// How many functions reach a definition through other functions: those 2 calls away, then
+    /// those 3 away. Empty when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<u32>>", optional))]
+    pub caller_steps: Vec<u32>,
     /// What a `call` is, set when calls are listed.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -821,6 +849,98 @@ fn graph_calls(
     Ok(found.into_values().collect())
 }
 
+/// How many calls away from a definition the callers are followed.
+const CALLER_STEPS: usize = 3;
+/// A step that reaches more symbols than this ends the walk: the count would cost more than it tells.
+const MAX_FRONTIER: usize = 2000;
+
+/// What calls the callers of the definitions: every function 2 to `CALLER_STEPS` calls away, over
+/// the graph's `calls` links read backwards, nearest first, then by path and line. A call of a
+/// base member counts as a call of the member that implements it (`dispatch`).
+fn indirect_callers(conn: &Connection, defs: &[Definition], exact_only: bool) -> Result<Vec<Caller>, EngineError> {
+    let targets: Vec<i64> = defs
+        .iter()
+        .filter(|def| matches!(def.occurrence.kind.as_deref(), Some("method" | "function")))
+        .map(|def| def.id)
+        .collect();
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let id_list = |ids: &mut dyn Iterator<Item = i64>| ids.map(|id| id.to_string()).collect::<Vec<_>>().join(",");
+    let mut seen: HashSet<i64> = targets.iter().copied().collect();
+    let mut frontier: Vec<(i64, bool)> = targets.iter().map(|id| (*id, true)).collect();
+    let mut found: Vec<(i64, u32, bool)> = Vec::new();
+    for step in 1..=CALLER_STEPS {
+        // Two reads a step, each narrowed to the step's symbols: the view answers those from its
+        // indexes, where reading it whole takes seconds on a large product.
+        // `ends`: a symbol whose callers count for a frontier symbol, with whether the route so
+        // far is exact. A base member stands for the member that implements it.
+        let mut ends: HashMap<i64, bool> = frontier.iter().copied().collect();
+        {
+            let ids = id_list(&mut frontier.iter().map(|(id, _)| *id));
+            let mut stmt = conn.prepare(&format!(
+                "SELECT dst_id, src_id FROM edge_ends WHERE kind = 'dispatch' AND dst_id IN ({ids})"
+            ))?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+            for row in rows {
+                let (member, base) = row?;
+                let through = ends.get(&member).copied().unwrap_or(false);
+                ends.entry(base).and_modify(|e| *e |= through).or_insert(through);
+            }
+        }
+        // A caller is exact when any all-exact route reaches it at this step.
+        let mut next: BTreeMap<i64, bool> = BTreeMap::new();
+        {
+            let ids = id_list(&mut ends.keys().copied());
+            let mut stmt = conn.prepare(&format!(
+                "SELECT src_id, dst_id, exact FROM edge_ends WHERE kind = 'calls' AND dst_id IN ({ids})"
+            ))?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)? != 0))
+            })?;
+            for row in rows {
+                let (src, dst, exact) = row?;
+                if seen.contains(&src) || (exact_only && !exact) {
+                    continue;
+                }
+                let exact = exact && ends.get(&dst).copied().unwrap_or(false);
+                next.entry(src).and_modify(|e| *e |= exact).or_insert(exact);
+            }
+        }
+        if next.is_empty() || next.len() > MAX_FRONTIER {
+            break;
+        }
+        frontier = next.iter().map(|(id, exact)| (*id, *exact)).collect();
+        for (id, exact) in next {
+            seen.insert(id);
+            // The direct callers are the `call` lines already.
+            if step >= 2 {
+                found.push((id, step as u32, exact));
+            }
+        }
+    }
+    let mut callers = Vec::with_capacity(found.len());
+    for (id, steps, exact) in found {
+        let (qname, path, line): (String, String, u32) = conn
+            .prepare_cached(
+                "SELECT s.qname, f.path, s.line_start FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id = ?1",
+            )?
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        if skipped_path(&path) {
+            continue;
+        }
+        callers.push(Caller {
+            symbol: short_qname(&qname),
+            path,
+            line,
+            steps,
+            exact,
+        });
+    }
+    callers.sort_by(|a, b| (a.steps, &a.path, a.line).cmp(&(b.steps, &b.path, b.line)));
+    Ok(callers)
+}
+
 // ---------------------------------------------------------------- the answer
 
 /// Every occurrence of the name or words in `q.target`, labelled.
@@ -864,6 +984,35 @@ pub(crate) fn find(repo: &Repo, conn: &Connection, q: &CodeQuery, kind: Option<&
     }
 
     let limit = effective_limit(q.limit);
+    let reached = if kind.is_none() {
+        indirect_callers(conn, &defs, q.exact_only)?
+    } else {
+        Vec::new()
+    };
+    let mut caller_steps: Vec<u32> = (2..=CALLER_STEPS as u32)
+        .map(|step| reached.iter().filter(|caller| caller.steps == step).count() as u32)
+        .collect();
+    while caller_steps.last() == Some(&0) {
+        caller_steps.pop();
+    }
+    // Listed on request, at most `limit` a step; otherwise the counts alone.
+    let mut callers = Vec::new();
+    let mut callers_omitted = 0;
+    if q.callers {
+        let (mut step, mut in_step) = (0, 0);
+        for caller in reached {
+            if caller.steps != step {
+                step = caller.steps;
+                in_step = 0;
+            }
+            in_step += 1;
+            if in_step > limit {
+                callers_omitted += 1;
+            } else {
+                callers.push(caller);
+            }
+        }
+    }
     let mut collapsed_docs = Vec::new();
     let mut dropped: Vec<String> = Vec::new();
     let mut hits = Vec::new();
@@ -912,6 +1061,9 @@ pub(crate) fn find(repo: &Repo, conn: &Connection, q: &CodeQuery, kind: Option<&
         omitted: dropped.len(),
         left_out: tiers::left_out("results", &dropped),
         collapsed_docs,
+        callers,
+        callers_omitted,
+        caller_steps,
         caveat,
         note: still_building_note(conn)?,
     })

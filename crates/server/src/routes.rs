@@ -178,6 +178,7 @@ pub(crate) async fn code_op(
             depth: p.depth,
             kind: p.kind,
             docs: p.docs.unwrap_or(false),
+            callers: false,
             exact_only: p.exact.unwrap_or(false),
             limit: p.limit.unwrap_or(0),
             budget: p.budget,
