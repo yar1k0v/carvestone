@@ -81,7 +81,7 @@ impl Product {
                     })?
             }
         };
-        let file = root.join(".relate/map.json");
+        let file = root.join(".relate").join("map.json");
         if !file.is_file() {
             bail!("{} has no .relate/map.json; run stone init there", root.display());
         }

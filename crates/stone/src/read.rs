@@ -17,9 +17,9 @@ fn block(
 ) -> Result<()> {
     let rows = g.query(statement, [(param.0, s(param.1))])?;
     if !rows.is_empty() {
-        println!("\n## {title}");
+        say!("\n## {title}");
         for r in rows.iter() {
-            println!("- {}", line(&r));
+            say!("- {}", line(&r));
         }
     }
     Ok(())
@@ -35,16 +35,16 @@ pub fn context(p: &Product, key: &str, brief: bool) -> Result<u8> {
         [("k", s(key))],
     )?;
     let Some(t) = task.iter().next() else {
-        println!("no task with key {key}");
+        say!("no task with key {key}");
         return Ok(1);
     };
-    println!("# {key}  {}", t.text("title"));
+    say!("# {key}  {}", t.text("title"));
     let url = if t.has("url") {
         format!(" | {}", t.text("url"))
     } else {
         String::new()
     };
-    println!(
+    say!(
         "status: {} | tracker: {} | file: {}{url}",
         t.text("status"),
         t.text("tracker"),
@@ -170,7 +170,7 @@ pub fn context(p: &Product, key: &str, brief: bool) -> Result<u8> {
             } else {
                 String::new()
             };
-            println!("\n## Text of the task\n{shown}{rest}");
+            say!("\n## Text of the task\n{shown}{rest}");
         }
     }
     Ok(0)
@@ -180,6 +180,14 @@ pub fn context(p: &Product, key: &str, brief: bool) -> Result<u8> {
 pub fn find(p: &Product, words: &str) -> Result<u8> {
     fresh(p)?;
     let g = &mut Graph::open(&p.graph)?;
+    // The words are a query in the syntax of the full-text index, where quotes and brackets have a meaning.
+    search(g, words).map_err(|e| {
+        let reason = e.root_cause();
+        anyhow::anyhow!("cannot search for {words:?}: {reason}. Use plain words, or close every quote and bracket")
+    })
+}
+
+fn search(g: &mut Graph, words: &str) -> Result<u8> {
     let q = ("q", words);
     block(
         g,
@@ -237,54 +245,54 @@ pub fn check(p: &Product) -> Result<u8> {
     let report: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&p.report).with_context(unreadable)?).with_context(unreadable)?;
     let g = &mut Graph::open(&p.graph)?;
-    println!("# Link health");
+    say!("# Link health");
     let (total, named) = (
         report["commits_total"].as_i64().unwrap_or(0),
         report["commits_naming_a_task"].as_i64().unwrap_or(0),
     );
     let percent = (100.0 * named as f64 / total.max(1) as f64).round_ties_even();
-    println!("- commits that name a task: {named} of {total} ({percent}%)");
+    say!("- commits that name a task: {named} of {total} ({percent}%)");
     let recent = g.query(
         "MATCH (c:Commit) WHERE c.authored_at >= datetime() - duration('P90D') OPTIONAL MATCH (c)-[:REFS]->(t:Task) WITH c.repo AS repo, c, count(t) AS n RETURN repo, count(c) AS commits, sum(CASE WHEN n>0 THEN 1 ELSE 0 END) AS named ORDER BY commits DESC",
         [],
     )?;
     for r in recent.iter() {
-        println!(
+        say!(
             "  - last 90 days, {}: {} of {}",
             r.text("repo"),
             r.int("named"),
             r.int("commits")
         );
     }
-    println!(
+    say!(
         "- tasks: {}; with at least one commit: {}",
         g.count("MATCH (t:Task) RETURN count(t) AS n")?,
         g.count("MATCH (t:Task) WHERE EXISTS { (t)<-[:REFS]-(:Commit) } RETURN count(t) AS n")?
     );
-    println!(
+    say!(
         "- tasks marked done with no commit: {}",
         g.count("MATCH (t:Task) WHERE toLower(t.status) IN ['done','closed','resolved'] AND NOT EXISTS { (t)<-[:REFS]-(:Commit) } RETURN count(t) AS n")?
     );
-    println!(
+    say!(
         "- tasks linked to no document, plan, decision or component: {}",
         g.count("MATCH (t:Task) WHERE NOT EXISTS { (t)-[]-(d:Item) WHERE NOT d:Task AND NOT d:Milestone } RETURN count(t) AS n")?
     );
-    println!(
+    say!(
         "- documents (Doc) no task points at: {} of {}",
         g.count("MATCH (d:Doc) WHERE NOT EXISTS { (d)-[]-(:Task) } RETURN count(d) AS n")?,
         g.count("MATCH (d:Doc) RETURN count(d) AS n")?
     );
-    println!(
+    say!(
         "- links to notes that do not exist: {} {}",
         report["dangling_links"],
         text::py_json(&report["dangling_top"])
     );
-    println!(
+    say!(
         "- task keys in commit messages with no task: {}",
         text::py_json(&report["task_keys_in_commits_without_a_task"])
     );
     for warning in report["warnings"].as_array().into_iter().flatten() {
-        println!("- warning: {}", warning.as_str().unwrap_or_default());
+        say!("- warning: {}", warning.as_str().unwrap_or_default());
     }
     Ok(0)
 }

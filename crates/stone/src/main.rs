@@ -5,6 +5,17 @@
 //! and builds one derived graph of their links in .relate/graph. The graph can be deleted at any time; sync builds it again.
 //! A document never points at code: document, task, commit, files; or component, folder.
 
+/// println!, for output that may be piped into a program that stops reading (head, a pager):
+/// when the reader is gone there is nobody to print for, and the command ends quietly.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        if writeln!(std::io::stdout(), $($arg)*).is_err() {
+            std::process::exit(0);
+        }
+    }};
+}
+
 mod commit_msg;
 mod convert;
 mod graph;
@@ -119,7 +130,7 @@ fn run(cli: Cli) -> Result<u8> {
         }
         Cmd::CommitMsg { check } => commit_msg::check(cli.root.as_deref(), check),
         Cmd::Sync => {
-            println!("{}", text::json_text(&sync::sync(&product()?)?)?);
+            say!("{}", text::json_text(&sync::sync(&product()?)?)?);
             Ok(0)
         }
         Cmd::Context { key, brief } => read::context(&product()?, key, *brief),
@@ -173,6 +184,6 @@ fn remember(p: &Product, body: &str, title: Option<&str>, about: &[String]) -> R
     note.push_str(&format!("---\n\n{body}\n"));
     let path = format!("{folder}/{name}.md");
     std::fs::write(format!("{}/{path}", p.root), note).with_context(|| format!("cannot write {path}"))?;
-    println!("saved {path}");
+    say!("saved {path}");
     Ok(0)
 }

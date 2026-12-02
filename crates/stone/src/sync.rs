@@ -92,7 +92,7 @@ pub fn fresh(p: &Product) -> Result<()> {
     let last = last.as_ref().and_then(|r| r["fingerprint"].as_str());
     if last != Some(scan::fingerprint(p)?.as_str()) || !p.graph.is_dir() {
         let report = sync(p)?;
-        println!("(graph rebuilt in {:.1}s)", report["seconds"].as_f64().unwrap_or(0.0));
+        say!("(graph rebuilt in {:.1}s)", report["seconds"].as_f64().unwrap_or(0.0));
     }
     Ok(())
 }

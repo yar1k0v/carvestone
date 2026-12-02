@@ -122,15 +122,20 @@ pub fn init(dir: &Path, name: Option<&str>, hooks: bool) -> Result<u8> {
         done.extend(write_hooks(&root, &map)?);
     }
 
-    println!("{product}, in {root}");
+    say!("{product}, in {root}");
     for line in &done {
-        println!("- {line}");
+        say!("- {line}");
+    }
+    if map.task_key_prefixes.iter().all(String::is_empty) {
+        say!(
+            "- no task key prefix known: name it under \"task_key_prefixes\" in {map_file} (AC for keys like AC-12); until then commits and documents are not linked to tasks"
+        );
     }
     if !hooks {
-        println!("- no commit hooks written; stone init --hooks adds a commit-msg hook to every repository of the map");
+        say!("- no commit hooks written; stone init --hooks adds a commit-msg hook to every repository of the map");
     }
-    println!("\nNext: stone sync");
-    println!("\nFor the product's AGENTS.md:\n\n{}", agents_block(&map));
+    say!("\nNext: stone sync");
+    say!("\nFor the product's AGENTS.md:\n\n{}", agents_block(&map));
     Ok(0)
 }
 

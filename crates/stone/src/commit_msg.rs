@@ -30,7 +30,7 @@ pub fn check(root: Option<&Path>, file: &Path) -> Result<u8> {
             found.to_path_buf()
         }
     };
-    let map_file = root.join(".relate/map.json");
+    let map_file = root.join(".relate").join("map.json");
     if !map_file.is_file() {
         return Ok(0);
     }
