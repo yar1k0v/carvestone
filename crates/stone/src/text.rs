@@ -124,16 +124,81 @@ pub fn link_target(value: &str) -> Option<String> {
     (!target.is_empty()).then(|| target.to_string())
 }
 
-/// Every distinct [[link]] target in a text, as written.
+/// Every distinct [[link]] target in a text, as written. A link inside a code span or a fenced block is
+/// an example, not a link, and is left out.
 pub fn mentions(body: &str) -> Vec<&str> {
     let mut seen = Vec::new();
-    for c in MENTION.captures_iter(body) {
-        let raw = c.get(1).map_or("", |m| m.as_str());
-        if !seen.contains(&raw) {
-            seen.push(raw);
+    for (_, piece) in pieces(body).into_iter().filter(|(code, _)| !code) {
+        for c in MENTION.captures_iter(piece) {
+            let raw = c.get(1).map_or("", |m| m.as_str());
+            if !seen.contains(&raw) {
+                seen.push(raw);
+            }
         }
     }
     seen
+}
+
+/// A markdown text cut into code (true: a line of a fenced block, an inline code span) and the rest.
+/// The pieces, joined, are the text.
+pub fn pieces(body: &str) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let mut fence: Option<char> = None;
+    for line in body.split_inclusive('\n') {
+        let start = line.trim_start();
+        let mark = start.chars().next().filter(|c| {
+            let three: String = std::iter::repeat_n(*c, 3).collect();
+            matches!(c, '`' | '~') && start.starts_with(&three)
+        });
+        if let Some(mark) = mark {
+            // A fence closes only with the character that opened it.
+            match fence {
+                None => fence = Some(mark),
+                Some(open) if open == mark => fence = None,
+                Some(_) => {}
+            }
+            out.push((true, line));
+        } else if fence.is_some() {
+            out.push((true, line));
+        } else {
+            let mut at = 0;
+            for (from, to) in code_spans(line) {
+                out.push((false, &line[at..from]));
+                out.push((true, &line[from..to]));
+                at = to;
+            }
+            out.push((false, &line[at..]));
+        }
+    }
+    out
+}
+
+/// The inline code spans of one line, as byte ranges: a run of backticks, some text, the same run again.
+fn code_spans(line: &str) -> Vec<(usize, usize)> {
+    let bytes = line.as_bytes();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < bytes.len() {
+        if bytes[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
+        // The longest opening run that has a closing run of the same length wins.
+        let end = (1..=run).rev().find_map(|k| {
+            let rest = &line[i + k..];
+            rest.find(&line[i..i + k])
+                .filter(|off| *off > 0)
+                .map(|off| i + k + off + k)
+        });
+        match end {
+            Some(end) => {
+                out.push((i, end));
+                i = end;
+            }
+            None => i += 1,
+        }
+    }
+    out
 }
 
 /// The first level-one heading of a document.

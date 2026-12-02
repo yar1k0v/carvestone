@@ -153,7 +153,7 @@ pub fn context(p: &Product, key: &str, brief: bool) -> Result<u8> {
     block(
         g,
         "Memories",
-        "MATCH (m:Memory)-[:ABOUT|MENTIONS|LINKS_TO]-(t:Task {key:$k}) RETURN m.title AS title, m.path AS path",
+        "MATCH (m:Memory)-[:ABOUT|MENTIONS|LINKS_TO]-(t:Task {key:$k}) RETURN DISTINCT m.title AS title, m.path AS path ORDER BY path",
         k,
         |r| format!("{}  {}", r.text("title"), r.text("path")),
     )?;
@@ -233,8 +233,9 @@ pub fn find(p: &Product, words: &str) -> Result<u8> {
 /// Broken or missing links between tasks, documents and commits.
 pub fn check(p: &Product) -> Result<u8> {
     fresh(p)?;
-    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&p.report)?)
-        .with_context(|| format!("cannot read {}", p.report.display()))?;
+    let unreadable = || format!("cannot read {}; run stone sync to write it again", p.report.display());
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&p.report).with_context(unreadable)?).with_context(unreadable)?;
     let g = &mut Graph::open(&p.graph)?;
     println!("# Link health");
     let (total, named) = (
@@ -282,5 +283,8 @@ pub fn check(p: &Product) -> Result<u8> {
         "- task keys in commit messages with no task: {}",
         text::py_json(&report["task_keys_in_commits_without_a_task"])
     );
+    for warning in report["warnings"].as_array().into_iter().flatten() {
+        println!("- warning: {}", warning.as_str().unwrap_or_default());
+    }
     Ok(0)
 }
