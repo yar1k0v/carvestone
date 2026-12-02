@@ -509,12 +509,18 @@ pub fn most_common(counter: &Counter, n: usize) -> Vec<(&String, i64)> {
     all
 }
 
-/// A change stamp of the sources: the map, the HEAD of every repository, and the number and newest time of the markdown files.
+/// A change stamp of the sources: the map, the schema, the HEAD of every repository, and the number and
+/// newest time of the markdown files.
 pub fn fingerprint(p: &Product) -> Result<String> {
     use sha1::{Digest, Sha1};
     let mut h = Sha1::new();
-    // The map decides what is read, so a changed map is a change of the sources too.
-    h.update(std::fs::read(format!("{}/.relate/map.json", p.root)).unwrap_or_default());
+    // The map decides what is read and the schema is stored in the graph, so a change of either is a
+    // change of the sources too. The length goes first, so the end of one file is not the start of the next.
+    for file in ["map.json", "ontology.yaml"] {
+        let bytes = std::fs::read(format!("{}/.relate/{file}", p.root)).unwrap_or_default();
+        h.update(format!("{file} {}\n", bytes.len()).as_bytes());
+        h.update(bytes);
+    }
     for repo in &p.map.repos {
         h.update(
             git(&p.repo_dir(repo), &["rev-parse", "HEAD"])?

@@ -18,7 +18,13 @@ use crate::vault::{self, LABELS, RELATIONS};
 const ONTOLOGY: &str = include_str!("ontology.yaml");
 
 /// The derived files, kept out of git without a change to the product's own ignore list.
-const GITIGNORE: &str = "# Derived by stone sync. Safe to delete: sync writes them again.\n\
+/// The graph, the folders a sync builds in and moves the old graph to (graph.build-*, graph.old-*),
+/// the lock of a running sync (graph.lock) and the report with its temporary copy.
+const GITIGNORE: &str = "# Derived by stone sync. Safe to delete when no stone runs: sync writes them again.\n\
+graph/\ngraph.*/\ngraph.lock*\nlast-sync.json*\n";
+
+/// What stone 0.7.0 wrote before a sync had a lock and build folders of its own. Such a file is replaced.
+const GITIGNORE_BEFORE: &str = "# Derived by stone sync. Safe to delete: sync writes them again.\n\
 graph/\ngraph.new/\ngraph.old/\nlast-sync.json\ncsv/\n";
 
 /// The folder a new vault gets when the product has none.
@@ -114,7 +120,14 @@ pub fn init(dir: &Path, name: Option<&str>, hooks: bool) -> Result<u8> {
         }
     };
     for (file, content) in [(".relate/ontology.yaml", ONTOLOGY), (".relate/.gitignore", GITIGNORE)] {
-        if exists(file) {
+        let path = format!("{root}/{file}");
+        let before = std::fs::read(&path).is_ok_and(|bytes| text::normalise(&bytes) == GITIGNORE_BEFORE);
+        if content == GITIGNORE && before {
+            std::fs::write(&path, content).with_context(|| format!("cannot write {path}"))?;
+            done.push(format!(
+                "updated {file}: it was the list an earlier stone wrote, without the lock and the build folders"
+            ));
+        } else if exists(file) {
             done.push(format!("{file} exists; left as it is"));
         } else {
             write_new(&root, file, content)?;
@@ -300,8 +313,13 @@ fn write_vault(root: &str, vault: &str, files: &[(String, String)]) -> Result<()
     for (path, content) in files {
         write_new(root, &format!("{part}/{path}"), content)?;
     }
-    std::fs::rename(&part_dir, format!("{root}/{vault}"))
-        .with_context(|| format!("the vault is complete in {part_dir}, but it cannot be renamed to {vault}"))
+    let renamed = std::fs::rename(&part_dir, format!("{root}/{vault}"));
+    if renamed.is_err() && Path::new(&format!("{root}/{vault}")).exists() {
+        // Another init wrote the vault in the meantime: that one stays.
+        let _ = std::fs::remove_dir_all(&part_dir);
+        bail!("{vault}/ was written by another stone init at the same moment; run stone init again");
+    }
+    renamed.with_context(|| format!("the vault is complete in {part_dir}, but it cannot be renamed to {vault}"))
 }
 
 fn conversion_line(report: &convert::Report) -> String {
