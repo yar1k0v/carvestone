@@ -103,6 +103,7 @@ impl Repo {
                 }
             }
         }
+        crate::timing::stage("health: store problems");
         if let Ok(stale) = stale_in(self, snapshot, today) {
             for (id, _) in stale {
                 if let Some(entry) = snapshot.entries.iter().find(|entry| entry.id.as_str() == id) {
@@ -111,6 +112,7 @@ impl Repo {
             }
         }
 
+        crate::timing::stage("health: stale");
         for gap in link_gaps(snapshot) {
             found.entry(gap.label).or_default().gaps.push(gap.signal);
         }
@@ -142,10 +144,12 @@ impl Repo {
             }
         }
 
+        crate::timing::stage("health: gaps and blocked");
         for (label, days) in self.recent_changes(snapshot, today) {
             found.entry(label).or_default().changed = Some(days);
         }
 
+        crate::timing::stage("health: recent changes");
         let mut signals = BTreeMap::new();
         for (label, slot) in found {
             let mut tags: Vec<String> = Vec::new();

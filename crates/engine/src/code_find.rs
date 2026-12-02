@@ -1036,7 +1036,7 @@ pub(crate) fn kept_texts(repo: &Repo) -> Result<Option<KeptTexts>, EngineError> 
 }
 
 /// Lines `first..=last` of a file, each led by its number; `None` when the file cannot be read.
-pub(crate) fn source_lines(root: &Path, path: &str, first: u32, last: u32) -> Option<String> {
+pub fn source_lines(root: &Path, path: &str, first: u32, last: u32) -> Option<String> {
     let bytes = read_text(root, path)?;
     let text = String::from_utf8_lossy(&bytes);
     let mut out = String::new();

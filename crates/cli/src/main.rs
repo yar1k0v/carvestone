@@ -7,7 +7,7 @@ mod lean;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{IsTerminal, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lean::Detail;
@@ -988,6 +988,25 @@ fn served_why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>)
     serde_json::from_str(&json).ok()
 }
 
+/// The answer of `stone find` for one query: from the running server that vouched for the index,
+/// else found here.
+fn find_answer(repo: &Repo, q: &CodeQuery) -> anyhow::Result<FindResult> {
+    if let Some(found) = served_find(repo, q) {
+        return Ok(found);
+    }
+    // One refresh serves the search and the stale check after it.
+    let gate = match repo.freshness() {
+        Some(gate) => gate.clone(),
+        None => Freshness::new(VOUCHED, false),
+    };
+    let repo = &repo.clone().with_freshness(gate);
+    let found = code::find(repo, q)?;
+    // The hits are the files the answer read; the stale ones start a refresh of their repo.
+    let files: Vec<String> = found.hits.iter().map(|hit| hit.path.clone()).collect();
+    refresh_native_for(repo, &files);
+    Ok(found)
+}
+
 fn run_code(repo: &Repo, command: &CodeCommand, json: bool) -> anyhow::Result<String> {
     let q = command.query(json);
     let budget = command.budget();
@@ -998,15 +1017,8 @@ fn run_code(repo: &Repo, command: &CodeCommand, json: bool) -> anyhow::Result<St
                 Some(gate) => gate.clone(),
                 None => Freshness::new(VOUCHED, false),
             };
-            if let Some(found) = served_find(repo, &q) {
-                return render_find(&found, json, budget);
-            }
-            let repo = &repo.clone().with_freshness(gate);
-            let found = code::find(repo, &q)?;
-            // The hits are the files the answer read; the stale ones start a refresh of their repo.
-            let files: Vec<String> = found.hits.iter().map(|hit| hit.path.clone()).collect();
-            refresh_native_for(repo, &files);
-            render_find(&found, json, budget)?
+            let _ = gate;
+            render_find(&find_answer(repo, &q)?, json, budget)?
         }
         CodeCommand::Outline { full, .. } => render_outline(&code::outline(repo, &q)?, json, *full, budget)?,
         CodeCommand::Native {
@@ -1571,28 +1583,52 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 repo.with_freshness(Freshness::new(VOUCHED, false))
             };
             let json = cli.json;
-            let answer = |text: &str| -> anyhow::Result<(String, SearchResult)> {
+            // Several queries, or source asked for: each answer is cut to its places, so the whole
+            // fits what a harness shows without cutting it.
+            let compact = !json && (many || args.read);
+            let answer = |text: &str| -> anyhow::Result<(FindResult, SearchResult)> {
                 let command = CodeCommand::Find {
                     name: text.to_string(),
                     docs: args.docs,
                     kind: args.kind.clone(),
                     callers: args.callers,
-                    read: args.read,
+                    read: json && args.read,
                     opts: args.opts.clone(),
                 };
-                let code = run_code(&repo, &command, json)?;
+                let mut q = command.query(json);
+                if compact && q.limit == DEFAULT_FIND_LIMIT {
+                    q.limit = COMPACT_LIMIT;
+                }
+                let mut found = find_answer(&repo, &q)?;
+                if compact {
+                    // A name that is called or referenced is answered by those lines.
+                    let used = found
+                        .hits
+                        .iter()
+                        .any(|hit| matches!(hit.label.as_str(), "call" | "reference"));
+                    found
+                        .topic
+                        .truncate(if used { COMPACT_HEADS_USED } else { COMPACT_HEADS });
+                    for group in &mut found.topic {
+                        group.also.truncate(COMPACT_ALSO);
+                        if group.used_by.len() > COMPACT_USES {
+                            group.used_more += group.used_by.len() - COMPACT_USES;
+                            group.used_by.truncate(COMPACT_USES);
+                        }
+                    }
+                }
                 let query = SearchQuery {
                     text: text.to_string(),
                     limit: ITEM_HITS_READ,
                     snippet_chars: ITEM_SNIPPET_CHARS,
                     ..SearchQuery::default()
                 };
-                let found = match served.then(|| served_search(&repo, &query)).flatten() {
+                let hits = match served.then(|| served_search(&repo, &query)).flatten() {
                     Some(result) => Ok(result),
                     None => search(&repo, &query),
                 };
                 carvestone_engine::timing::stage("find: store hits");
-                let mut items = match found {
+                let mut items = match hits {
                     Ok(result) => result,
                     Err(EngineError::EmptyQuery) => SearchResult {
                         query: query.text.clone(),
@@ -1605,10 +1641,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     Err(err) => return Err(err.into()),
                 };
                 items.hits.retain(|hit| hit.kind != "symbol");
-                items.hits.truncate(ITEM_HITS_SHOWN);
-                Ok((code, items))
+                items
+                    .hits
+                    .truncate(if compact { COMPACT_ITEMS } else { ITEM_HITS_SHOWN });
+                Ok((found, items))
             };
-            let results: Vec<anyhow::Result<(String, SearchResult)>> = std::thread::scope(|scope| {
+            let results: Vec<anyhow::Result<(FindResult, SearchResult)>> = std::thread::scope(|scope| {
                 let running: Vec<_> = queries.iter().map(|text| scope.spawn(|| answer(text))).collect();
                 running
                     .into_iter()
@@ -1616,10 +1654,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     .collect()
             });
             let mut answers = Vec::new();
+            let mut found_all = Vec::new();
             for (text, result) in queries.iter().zip(results) {
-                let (code, items) = result?;
+                let (found, items) = result?;
                 if json {
-                    let code: serde_json::Value = serde_json::from_str(&code)?;
+                    let code = serde_json::to_value(&found)?;
                     let ranges = find_ranges(&code);
                     answers.push(
                         serde_json::json!({ "query": text, "code": code, "items": items.hits, "ranges": ranges }),
@@ -1629,10 +1668,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                         println!("=== {text} ===");
                     }
                     let titles = item_titles(&repo, &items)?;
-                    print!("{code}{}", item_block(&items, &titles));
+                    let code = render_find(&found, false, args.opts.budget)?;
+                    print!("{code}{}", item_block(&items, &titles, compact));
                     if many {
                         println!();
                     }
+                    found_all.push((text.clone(), found));
                 }
             }
             if json {
@@ -1642,6 +1683,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     answers.pop().unwrap_or(serde_json::Value::Null)
                 };
                 println!("{}", serde_json::to_string_pretty(&out)?);
+            } else if args.read {
+                print!("{}", source_block(&repo.store.layout.root, &found_all));
             }
         }
         Command::Code { command } => print!("{}", run_code(&repo, &command, cli.json)?),
@@ -3141,6 +3184,85 @@ fn render_task_count(rows: &[ListRow], ids: bool, details: bool, json: bool) -> 
     Ok(out)
 }
 
+/// The `--limit` of `stone find` when none is given.
+const DEFAULT_FIND_LIMIT: usize = 20;
+/// In a compact answer: lines per label, names of the closest code, users per name, store hits.
+const COMPACT_LIMIT: usize = 6;
+const COMPACT_HEADS: usize = 5;
+const COMPACT_USES: usize = 4;
+const COMPACT_HEADS_USED: usize = 2;
+const COMPACT_ALSO: usize = 2;
+/// Lines printed before and after a call or reference under `--read`, and how many of them a query gets.
+const READ_AROUND: u32 = 4;
+const READ_USES: usize = 4;
+const COMPACT_ITEMS: usize = 3;
+/// The source `--read` prints over the whole call, in characters, and the longest definition and
+/// closest name it prints, in lines.
+const READ_CHARS: usize = 7000;
+const READ_DEFINITION_LINES: u32 = 120;
+const READ_CLOSEST_LINES: u32 = 50;
+
+/// The source of the places the answers named, under one budget for the whole call: every
+/// query's definitions first, then the closest code one name per query at a time, so each query
+/// gets its best place before any gets its second. A place that does not fit is named, not cut.
+fn source_block(root: &Path, answers: &[(String, FindResult)]) -> String {
+    let mut rounds: Vec<Vec<(&str, &str, [u32; 2])>> = vec![Vec::new()];
+    for (query, found) in answers {
+        for hit in found.hits.iter().filter(|hit| hit.label == "definition") {
+            if hit.lines[1] > hit.lines[0] && hit.lines[1] - hit.lines[0] < READ_DEFINITION_LINES {
+                rounds[0].push((query.as_str(), hit.path.as_str(), hit.lines));
+            }
+        }
+        let uses: Vec<&Occurrence> = found
+            .hits
+            .iter()
+            .filter(|hit| matches!(hit.label.as_str(), "call" | "reference"))
+            .collect();
+        for hit in uses.iter().take(READ_USES) {
+            let around = [
+                hit.lines[0].saturating_sub(READ_AROUND).max(1),
+                hit.lines[0] + READ_AROUND,
+            ];
+            rounds[0].push((query.as_str(), hit.path.as_str(), around));
+        }
+        // The closest code stands in for a name nothing defines, calls or references.
+        let answered = !uses.is_empty() || found.hits.iter().any(|hit| hit.label == "definition");
+        let closest = found.topic.iter().filter(|group| {
+            !answered && group.lines[1] > group.lines[0] && group.lines[1] - group.lines[0] < READ_CLOSEST_LINES
+        });
+        for (place, group) in closest.enumerate() {
+            if rounds.len() < place + 2 {
+                rounds.push(Vec::new());
+            }
+            rounds[place + 1].push((query.as_str(), group.path.as_str(), group.lines));
+        }
+    }
+    let mut out = String::new();
+    let mut seen: HashSet<(&str, [u32; 2])> = HashSet::new();
+    let mut left: Vec<String> = Vec::new();
+    for (query, path, lines) in rounds.into_iter().flatten() {
+        if !seen.insert((path, lines)) {
+            continue;
+        }
+        let Some(source) = carvestone_engine::code_find::source_lines(root, path, lines[0], lines[1]) else {
+            continue;
+        };
+        if out.len() + source.len() > READ_CHARS {
+            left.push(format!("{path}:{}-{}", lines[0], lines[1]));
+            continue;
+        }
+        out.push_str(&format!("\n--- {path}:{}-{}  ({query})\n{source}", lines[0], lines[1]));
+    }
+    if out.is_empty() && left.is_empty() {
+        return String::new();
+    }
+    let mut block = format!("=== source ===\n{}", out.trim_start_matches('\n'));
+    if !left.is_empty() {
+        block.push_str(&format!("\nnot printed, read these ranges: {}\n", left.join("  ")));
+    }
+    block
+}
+
 /// Store hits read for `stone find`, to leave `ITEM_HITS_SHOWN` once the symbols are taken out.
 const ITEM_HITS_READ: usize = 40;
 const ITEM_HITS_SHOWN: usize = 5;
@@ -3148,9 +3270,21 @@ const ITEM_HITS_SHOWN: usize = 5;
 const ITEM_SNIPPET_CHARS: usize = 320;
 
 /// The docs, tasks and decisions of `stone find`: where each section is, then its start.
-fn item_block(result: &SearchResult, titles: &HashMap<String, String>) -> String {
+fn item_block(result: &SearchResult, titles: &HashMap<String, String>, compact: bool) -> String {
     if result.hits.is_empty() {
         return String::new();
+    }
+    if compact {
+        let mut out = "\ndocs, tasks and decisions\n".to_string();
+        for hit in &result.hits {
+            let anchor = hit.anchor.as_ref().map_or(String::new(), |a| format!("#{a}"));
+            let title = titles.get(&hit.id).map_or(String::new(), |t| format!("  {t}"));
+            out.push_str(&format!(
+                "  {}{anchor}  {}{title}  {}:{}-{}\n",
+                hit.id, hit.kind, hit.path, hit.lines[0], hit.lines[1]
+            ));
+        }
+        return out;
     }
     let mut out = "\ndocs, tasks and decisions (stone get <id>#<section> prints one whole)\n".to_string();
     for hit in &result.hits {

@@ -85,7 +85,9 @@ impl Repo {
     /// The map of the repository, in one pass over the store and the code index.
     pub fn project_map(&self) -> Result<ProjectMap, EngineError> {
         let snapshot = self.snapshot()?;
+        crate::timing::stage("map: snapshot");
         let health = self.health(&snapshot);
+        crate::timing::stage("map: health");
         let map_task = |row: ListRow| map_task(row, &health);
         let found = code_entries::entries(
             self,
@@ -95,6 +97,7 @@ impl Repo {
                 ..CodeQuery::default()
             },
         )?;
+        crate::timing::stage("map: code entries");
         let components = arch_graph(self)?
             .nodes
             .iter()
@@ -129,6 +132,7 @@ impl Repo {
             })
             .collect();
 
+        crate::timing::stage("map: components");
         let review = self
             .list(&ListFilter {
                 item_type: Some("task".into()),
@@ -139,14 +143,18 @@ impl Repo {
             .map(map_task)
             .collect();
 
+        crate::timing::stage("map: review");
         // The map must match the in-progress gate, so a task with gaps is not offered.
         let mut all_ready = Vec::new();
         for row in self.next(usize::MAX)? {
             let label = row.short.clone().unwrap_or_else(|| row.id.clone());
-            if self.task_check(&label)?.gaps.is_empty() {
+            let (entry, _) = snapshot.resolve(&label)?;
+            let Some(item) = entry.item.as_ref() else { continue };
+            if crate::ready::gaps(self, &snapshot.label(entry), item)?.is_empty() {
                 all_ready.push(row);
             }
         }
+        crate::timing::stage("map: ready");
         let ready_total = all_ready.len();
         let ready = all_ready.into_iter().take(READY).map(map_task).collect();
 
@@ -181,6 +189,7 @@ impl Repo {
             });
         }
 
+        crate::timing::stage("map: milestones");
         let doc = |entry: &carvestone_store::Entry| MapDoc {
             signals: health.of(&snapshot.label(entry)).to_vec(),
             drill: drill_command(&snapshot.label(entry)),
@@ -205,6 +214,7 @@ impl Repo {
             })
         });
 
+        crate::timing::stage("map: git");
         Ok(ProjectMap {
             project: self.store.config.project.clone(),
             product,
