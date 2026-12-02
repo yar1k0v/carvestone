@@ -119,7 +119,7 @@ fn rows(conn: &Connection, kind: Option<&str>) -> Result<Vec<Row>, EngineError> 
 
 /// How well a query word matches one part of a name: 1 for the word itself, `STEM_MATCH` when they
 /// share a start long enough to be the same word in another form, else 0.
-fn part_match(word: &str, part: &str) -> f64 {
+pub(crate) fn part_match(word: &str, part: &str) -> f64 {
     if word == part {
         return 1.0;
     }
@@ -129,7 +129,13 @@ fn part_match(word: &str, part: &str) -> f64 {
         (a.min(b), a.max(b))
     };
     let stem = common >= 4 && common * 10 >= short * 7;
-    let plural = common == short && short >= 3 && long - short <= 2;
+    let (shorter, longer) = if word.len() <= part.len() {
+        (word, part)
+    } else {
+        (part, word)
+    };
+    let ending = longer.strip_prefix(shorter).unwrap_or("x");
+    let plural = common == short && short >= 3 && long - short <= 2 && matches!(ending, "s" | "es");
     let same_root = root(word) == root(part) && root(word).chars().count() >= ROOT_CHARS;
     if stem || plural || same_root { STEM_MATCH } else { 0.0 }
 }
@@ -261,7 +267,7 @@ fn short_name(qname: &str) -> String {
     }
 }
 
-fn parts_of(text: &str) -> Vec<String> {
+pub(crate) fn parts_of(text: &str) -> Vec<String> {
     line_parts(text).into_iter().map(|part| part.text).collect()
 }
 
@@ -274,21 +280,15 @@ pub(crate) fn near(repo: &Repo, conn: &Connection, text: &str, kind: Option<&str
         .collect())
 }
 
-/// The `shown` closest names with the ids of their symbols, best first.
-pub(crate) fn ranked(
-    repo: &Repo,
-    conn: &Connection,
-    text: &str,
-    kind: Option<&str>,
-    shown: usize,
-) -> Result<Vec<(i64, Near)>, EngineError> {
+/// The words of a query that can name code: its parts, without repeats, and for a question
+/// without the words that name nothing. A single word is taken as written.
+pub(crate) fn query_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for part in parts_of(text) {
         if part.chars().count() >= 2 && !words.contains(&part) {
             words.push(part);
         }
     }
-    // A question keeps the words that can name code; a single word is taken as written.
     let named: Vec<String> = words
         .iter()
         .filter(|word| !FILLER.contains(&word.as_str()))
@@ -297,6 +297,18 @@ pub(crate) fn ranked(
     if words.len() > 1 && !named.is_empty() {
         words = named;
     }
+    words
+}
+
+/// The `shown` closest names with the ids of their symbols, best first.
+pub(crate) fn ranked(
+    repo: &Repo,
+    conn: &Connection,
+    text: &str,
+    kind: Option<&str>,
+    shown: usize,
+) -> Result<Vec<(i64, Near)>, EngineError> {
+    let words = query_words(text);
     if words.is_empty() {
         return Ok(Vec::new());
     }

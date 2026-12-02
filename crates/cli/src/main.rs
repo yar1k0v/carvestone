@@ -1611,6 +1611,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                         .truncate(if used { COMPACT_HEADS_USED } else { COMPACT_HEADS });
                     for group in &mut found.topic {
                         group.also.truncate(COMPACT_ALSO);
+                        group.calls.truncate(COMPACT_USES);
                         if group.used_by.len() > COMPACT_USES {
                             group.used_more += group.used_by.len() - COMPACT_USES;
                             group.used_by.truncate(COMPACT_USES);
@@ -1655,6 +1656,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             });
             let mut answers = Vec::new();
             let mut found_all = Vec::new();
+            let mut printed = 0usize;
             for (text, result) in queries.iter().zip(results) {
                 let (found, items) = result?;
                 if json {
@@ -1669,7 +1671,13 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     }
                     let titles = item_titles(&repo, &items)?;
                     let code = render_find(&found, false, args.opts.budget)?;
-                    print!("{code}{}", item_block(&items, &titles, compact));
+                    let block = if args.read {
+                        String::new()
+                    } else {
+                        item_block(&items, &titles, compact)
+                    };
+                    printed += code.len() + block.len() + text.len() + 12;
+                    print!("{code}{block}");
                     if many {
                         println!();
                     }
@@ -1684,7 +1692,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 };
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else if args.read {
-                print!("{}", source_block(&repo.store.layout.root, &found_all));
+                let budget = CALL_CHARS.saturating_sub(printed).max(READ_CHARS_LEAST);
+                print!("{}", source_block(&repo.store.layout.root, &found_all, budget));
             }
         }
         Command::Code { command } => print!("{}", run_code(&repo, &command, cli.json)?),
@@ -3093,8 +3102,20 @@ fn find_ranges(code: &serde_json::Value) -> Vec<serde_json::Value> {
     for hit in hits().filter(|hit| hit["label"] == "definition") {
         out.push(place(hit, "definition"));
     }
+    let callees = |of: &serde_json::Value, out: &mut Vec<serde_json::Value>| {
+        for callee in of["calls"].as_array().into_iter().flatten() {
+            out.push(serde_json::json!({
+                "path": callee["path"], "lines": callee["lines"], "symbol": callee["symbol"], "kind": "function",
+                "from": "callee"
+            }));
+        }
+    };
+    for hit in hits().filter(|hit| hit["label"] == "definition") {
+        callees(hit, &mut out);
+    }
     for group in code["topic"].as_array().into_iter().flatten() {
         out.push(place(group, "closest"));
+        callees(group, &mut out);
     }
     for hit in hits() {
         let label = hit["label"].as_str().unwrap_or_default();
@@ -3198,19 +3219,36 @@ const READ_USES: usize = 4;
 const COMPACT_ITEMS: usize = 3;
 /// The source `--read` prints over the whole call, in characters, and the longest definition and
 /// closest name it prints, in lines.
-const READ_CHARS: usize = 7000;
+const CALL_CHARS: usize = 19_000;
+const READ_CHARS_LEAST: usize = 5000;
 const READ_DEFINITION_LINES: u32 = 120;
+/// A definition that is the only one of its query is printed up to this many lines.
+const READ_ONLY_DEFINITION_LINES: u32 = 200;
 const READ_CLOSEST_LINES: u32 = 50;
 
 /// The source of the places the answers named, under one budget for the whole call: every
 /// query's definitions first, then the closest code one name per query at a time, so each query
 /// gets its best place before any gets its second. A place that does not fit is named, not cut.
-fn source_block(root: &Path, answers: &[(String, FindResult)]) -> String {
+fn source_block(root: &Path, answers: &[(String, FindResult)], budget: usize) -> String {
     let mut rounds: Vec<Vec<(&str, &str, [u32; 2])>> = vec![Vec::new()];
     for (query, found) in answers {
-        for hit in found.hits.iter().filter(|hit| hit.label == "definition") {
-            if hit.lines[1] > hit.lines[0] && hit.lines[1] - hit.lines[0] < READ_DEFINITION_LINES {
+        let definitions: Vec<&Occurrence> = found.hits.iter().filter(|hit| hit.label == "definition").collect();
+        let longest = if definitions.len() == 1 {
+            READ_ONLY_DEFINITION_LINES
+        } else {
+            READ_DEFINITION_LINES
+        };
+        if rounds.len() < 2 {
+            rounds.push(Vec::new());
+        }
+        for hit in &definitions {
+            if hit.lines[1] > hit.lines[0] && hit.lines[1] - hit.lines[0] < longest {
                 rounds[0].push((query.as_str(), hit.path.as_str(), hit.lines));
+            }
+            for callee in hit.calls.iter().filter(|callee| callee.matched > 0) {
+                if callee.lines[1] - callee.lines[0] < READ_CLOSEST_LINES {
+                    rounds[1].push((query.as_str(), callee.path.as_str(), callee.lines));
+                }
             }
         }
         let uses: Vec<&Occurrence> = found
@@ -3235,22 +3273,44 @@ fn source_block(root: &Path, answers: &[(String, FindResult)]) -> String {
                 rounds.push(Vec::new());
             }
             rounds[place + 1].push((query.as_str(), group.path.as_str(), group.lines));
+            for callee in group.calls.iter().filter(|callee| callee.matched > 0) {
+                if callee.lines[1] - callee.lines[0] < READ_CLOSEST_LINES {
+                    if rounds.len() < place + 3 {
+                        rounds.push(Vec::new());
+                    }
+                    rounds[place + 2].push((query.as_str(), callee.path.as_str(), callee.lines));
+                }
+            }
         }
     }
     let mut out = String::new();
-    let mut seen: HashSet<(&str, [u32; 2])> = HashSet::new();
+    let mut printed: HashMap<&str, Vec<[u32; 2]>> = HashMap::new();
     let mut left: Vec<String> = Vec::new();
-    for (query, path, lines) in rounds.into_iter().flatten() {
-        if !seen.insert((path, lines)) {
+    for (query, path, mut lines) in rounds.into_iter().flatten() {
+        // Lines already printed are not printed again: a range inside one is dropped, and one
+        // that overlaps starts after it.
+        let before = printed.entry(path).or_default();
+        if before.iter().any(|done| done[0] <= lines[0] && lines[1] <= done[1]) {
+            continue;
+        }
+        for done in before.iter() {
+            if done[0] <= lines[0] && lines[0] <= done[1] {
+                lines[0] = done[1] + 1;
+            } else if lines[0] < done[0] && done[0] <= lines[1] {
+                lines[1] = done[0] - 1;
+            }
+        }
+        if lines[0] > lines[1] {
             continue;
         }
         let Some(source) = carvestone_engine::code_find::source_lines(root, path, lines[0], lines[1]) else {
             continue;
         };
-        if out.len() + source.len() > READ_CHARS {
+        if out.len() + source.len() > budget {
             left.push(format!("{path}:{}-{}", lines[0], lines[1]));
             continue;
         }
+        before.push(lines);
         out.push_str(&format!("\n--- {path}:{}-{}  ({query})\n{source}", lines[0], lines[1]));
     }
     if out.is_empty() && left.is_empty() {
@@ -3753,6 +3813,14 @@ fn closest_block(result: &FindResult, names: &str, code: &str) -> String {
             used.push(format!("+ {}", more.join(", ")));
         }
         rows("used by", used);
+        rows(
+            "calls",
+            group
+                .calls
+                .iter()
+                .map(|c| format!("{}  {}:{}-{}", c.symbol, c.path, c.lines[0], c.lines[1]))
+                .collect(),
+        );
     }
     out
 }
@@ -3797,6 +3865,13 @@ fn find_section(label: &str, rows: &[&Occurrence]) -> String {
                     for line in body.lines() {
                         out.push_str(&format!("    {line}\n"));
                     }
+                }
+                for (i, callee) in hit.calls.iter().enumerate() {
+                    let label = if i == 0 { "calls" } else { "" };
+                    out.push_str(&format!(
+                        "      {label:<15} {}  {}:{}-{}\n",
+                        callee.symbol, callee.path, callee.lines[0], callee.lines[1]
+                    ));
                 }
             }
         }

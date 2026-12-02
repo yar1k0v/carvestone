@@ -24,6 +24,9 @@ const RANKED: usize = 18;
 const USES_SHOWN: usize = 8;
 /// A doc comment is cut to this, at a sentence end when one is near.
 const SUMMARY_CHARS: usize = 260;
+/// Callees listed for one name when their names hold query words, and when none does.
+const CALLS_SHOWN: usize = 6;
+const CALLS_UNNAMED: usize = 3;
 /// A name this long or shorter comes with its source.
 const BODY_LINES: u32 = 50;
 /// The source lines one answer carries over all its names.
@@ -38,6 +41,76 @@ pub struct TopicRef {
     pub symbol: String,
     pub path: String,
     pub line: u32,
+}
+
+/// A function or method one call away, by where it is declared.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TopicPlace {
+    pub symbol: String,
+    pub path: String,
+    pub lines: [u32; 2],
+    /// How many words of the query its name holds.
+    #[serde(default)]
+    pub matched: u32,
+}
+
+/// What the symbols `from` call, the callees whose names hold query words first: the next place
+/// a reader would ask for.
+pub(crate) fn callees(
+    conn: &Connection,
+    from: &[i64],
+    skip: &HashSet<i64>,
+    words: &[String],
+) -> Result<Vec<TopicPlace>, EngineError> {
+    if from.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(&format!(
+        "SELECT DISTINCT d.id, d.qname, d.name, f.path, d.line_start, d.line_end \
+         FROM edge_ends e JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id \
+         WHERE e.src_id IN ({}) AND e.kind = 'calls' AND d.kind IN ('function', 'method')",
+        id_list(from.iter().copied())
+    ))?;
+    type Row = (i64, String, String, String, u32, u32);
+    let rows: Vec<Row> = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut found: Vec<TopicPlace> = Vec::new();
+    for (id, qname, name, path, first, last) in rows {
+        if skip.contains(&id) || is_test_path(&path) {
+            continue;
+        }
+        let parts = code_near::parts_of(&name);
+        let matched = words
+            .iter()
+            .filter(|word| parts.iter().any(|part| code_near::part_match(word, part) > 0.0))
+            .count() as u32;
+        found.push(TopicPlace {
+            symbol: short_qname(&qname),
+            path,
+            lines: [first, last],
+            matched,
+        });
+    }
+    found.sort_by(|a, b| {
+        b.matched
+            .cmp(&a.matched)
+            .then_with(|| (&a.path, a.lines[0]).cmp(&(&b.path, b.lines[0])))
+    });
+    found.dedup_by(|a, b| a.path == b.path && a.lines == b.lines);
+    let named = found.iter().filter(|place| place.matched > 0).count();
+    found.truncate(named.min(CALLS_SHOWN).max(CALLS_UNNAMED.min(found.len())));
+    Ok(found)
 }
 
 /// A symbol that uses a name, with the lines where it does.
@@ -86,6 +159,10 @@ pub struct TopicGroup {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<TopicRef>>", optional))]
     pub extended_by: Vec<TopicRef>,
+    /// What it calls, the callees named like the query first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<TopicPlace>>", optional))]
+    pub calls: Vec<TopicPlace>,
     /// What calls or names it or its members, outside itself and outside tests.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<TopicUse>>", optional))]
@@ -140,7 +217,7 @@ fn symbols(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, Sym>, EngineEr
 }
 
 /// The members of a type, by id.
-fn members(conn: &Connection, id: i64) -> Result<HashMap<i64, String>, EngineError> {
+pub(crate) fn members(conn: &Connection, id: i64) -> Result<HashMap<i64, String>, EngineError> {
     let mut stmt = conn.prepare("SELECT id, name FROM symbols WHERE parent_id = ?1")?;
     let rows = stmt
         .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -330,6 +407,7 @@ fn outgoing(conn: &Connection, id: i64) -> Result<Vec<(i64, TopicRef)>, EngineEr
 /// that work with those already chosen ahead of names that only sound alike.
 pub(crate) fn picture(repo: &Repo, conn: &Connection, text: &str, body: bool) -> Result<Vec<TopicGroup>, EngineError> {
     let ranked = code_near::ranked(repo, conn, text, None, RANKED)?;
+    let words = code_near::query_words(text);
     if ranked.is_empty() {
         return Ok(Vec::new());
     }
@@ -373,6 +451,12 @@ pub(crate) fn picture(repo: &Repo, conn: &Connection, text: &str, body: bool) ->
             also: Vec::new(),
             extends: Vec::new(),
             extended_by: Vec::new(),
+            calls: {
+                let mut from: Vec<i64> = inside.keys().copied().collect();
+                from.push(*id);
+                let skip: HashSet<i64> = from.iter().copied().collect();
+                callees(conn, &from, &skip, &words)?
+            },
             used_by: Vec::new(),
             used_more: 0,
             used_in_tests: 0,

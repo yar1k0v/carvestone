@@ -19,7 +19,7 @@ use crate::code::{CodeQuery, effective_limit, escape_glob, escape_like};
 use crate::code_index::{list_files, still_building_note};
 use crate::code_near::{self, Near};
 use crate::code_rank::is_test_path;
-use crate::code_topic::TopicGroup;
+use crate::code_topic::{TopicGroup, TopicPlace};
 use crate::repo::{EngineError, Repo};
 use crate::tiers;
 
@@ -67,6 +67,10 @@ pub struct Occurrence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub body: Option<String>,
+    /// What a defined function or method calls, the callees named like the query first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<TopicPlace>>", optional))]
+    pub calls: Vec<TopicPlace>,
 }
 
 impl Occurrence {
@@ -662,6 +666,7 @@ fn definitions(
                 symbol: None,
                 text: snippet(signature.lines().next().unwrap_or("")),
                 body: None,
+                calls: Vec::new(),
             },
         });
     }
@@ -802,6 +807,7 @@ fn label_file(
             symbol: (label != "doc").then(|| named.map(|s| short_qname(&s.qname))).flatten(),
             text: m.text.clone(),
             body: None,
+            calls: Vec::new(),
         });
     }
     Ok(out)
@@ -903,6 +909,7 @@ fn graph_calls(
                     symbol: Some(short_qname(&qname)),
                     text,
                     body: None,
+                    calls: Vec::new(),
                 },
             );
         }
@@ -1179,6 +1186,23 @@ pub(crate) fn find(
             }
         }
         hits = kept;
+    }
+    let query_words = code_near::query_words(text);
+    for def in defs.iter().take(BODIES) {
+        let from: Vec<i64> = match def.occurrence.kind.as_deref() {
+            Some("function" | "method") => vec![def.id],
+            Some("type") => crate::code_topic::members(conn, def.id)?.into_keys().collect(),
+            _ => continue,
+        };
+        let mut skip: HashSet<i64> = from.iter().copied().collect();
+        skip.insert(def.id);
+        let place = (&def.occurrence.path, def.occurrence.lines);
+        if let Some(hit) = hits
+            .iter_mut()
+            .find(|hit| hit.label == "definition" && (&hit.path, hit.lines) == place)
+        {
+            hit.calls = crate::code_topic::callees(conn, &from, &skip, &query_words)?;
+        }
     }
     let root = repo.store.layout.root.clone();
     let mut with_body = 0;
