@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the release binary with the UI into build/. An optional argument bumps the version first.
+# Builds the release binary into build/. An optional argument bumps the version first.
 # Usage: scripts/build.sh [patch|minor|major]
 # It never commits, tags or pushes: a bump leaves Cargo.toml and Cargo.lock changed.
 set -euo pipefail
@@ -38,8 +38,7 @@ if [ -n "$part" ]; then
   echo "version $old -> $new"
 fi
 
-pnpm --dir web build
-cargo build --release --features ui --bin stone --target-dir target/build-release
+cargo build --release --bin stone --target-dir target/build-release
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) bin=stone.exe ;;
