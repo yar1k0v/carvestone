@@ -5,6 +5,7 @@ import type { FindCounts } from "./FindCounts";
 import type { LeftOut } from "./LeftOut";
 import type { Near } from "./Near";
 import type { Occurrence } from "./Occurrence";
+import type { TopicGroup } from "./TopicGroup";
 
 export type FindResult = { query: string, counts: FindCounts, 
 /**
@@ -45,6 +46,11 @@ caller_steps?: Array<number>,
  * Set when no definition matched: the names closest to the words, best first.
  */
 near?: Array<Near>, 
+/**
+ * Set when no definition matched: those names with the code around them, so the answer
+ * needs no second call.
+ */
+topic?: Array<TopicGroup>, 
 /**
  * What a `call` is, set when calls are listed.
  */

@@ -237,7 +237,7 @@ fn grep_note(repo: &Repo, pattern: &str, program: &str) -> Option<String> {
     if found.hits.is_empty() {
         return None;
     }
-    Some(format!("`{program} code find {name}` answers this from the index."))
+    Some(format!("`{program} find {name}` answers this from the index."))
 }
 
 /// ASCII letters, digits and `_`, with `::` or `.` between non-empty parts.

@@ -13,12 +13,13 @@ use std::path::Path;
 use carvestone_graph::{Lang, LiteralKind, LiteralSpan, lang_of, literal_spans};
 use rayon::prelude::*;
 use rusqlite::{Connection, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::code::{CodeQuery, effective_limit, escape_glob, escape_like};
 use crate::code_index::{list_files, still_building_note};
 use crate::code_near::{self, Near};
 use crate::code_rank::is_test_path;
+use crate::code_topic::TopicGroup;
 use crate::repo::{EngineError, Repo};
 use crate::tiers;
 
@@ -40,7 +41,7 @@ pub(crate) const CALL_CAVEAT: &str = "call means a call of something with this n
 pub(crate) const LABELS: [&str; 7] = ["definition", "call", "reference", "test", "string", "comment", "doc"];
 
 /// One labelled line of the answer.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Occurrence {
     /// definition, call, reference, test, string, comment or doc.
@@ -72,7 +73,8 @@ impl Occurrence {
 }
 
 /// How many lines each label has, before any limit. A label with none is left out of the JSON.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FindCounts {
     #[serde(skip_serializing_if = "is_zero")]
@@ -123,7 +125,7 @@ impl FindCounts {
 }
 
 /// A function that reaches a definition through other functions, from the graph's call links.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Caller {
     /// The calling symbol, short: `StatsEndpoints.GetFleetSnapshot`.
@@ -138,14 +140,14 @@ pub struct Caller {
 }
 
 /// A doc file the answer folded into a count; `--docs` lists its lines.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DocFile {
     pub path: String,
     pub lines: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FindResult {
     pub query: String,
@@ -156,7 +158,7 @@ pub struct FindResult {
     /// The limit or the budget cut hits off.
     pub truncated: bool,
     /// How many hits the limit or the budget left out.
-    #[serde(skip_serializing_if = "is_zero_usize")]
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
     #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
     pub omitted: usize,
     /// The size of what the limit or the budget left out, as one line per dropped row.
@@ -164,26 +166,31 @@ pub struct FindResult {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub left_out: Option<tiers::LeftOut>,
     /// Set when the doc lines were folded: the doc files that hold them.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<DocFile>>", optional))]
     pub collapsed_docs: Vec<DocFile>,
     /// With `callers`: what calls the callers, nearest first, then by path and line.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Caller>>", optional))]
     pub callers: Vec<Caller>,
     /// Callers the limit left out.
-    #[serde(skip_serializing_if = "is_zero_usize")]
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
     #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
     pub callers_omitted: usize,
     /// How many functions reach a definition through other functions: those 2 calls away, then
     /// those 3 away. Empty when there are none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<u32>>", optional))]
     pub caller_steps: Vec<u32>,
     /// Set when no definition matched: the names closest to the words, best first.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Near>>", optional))]
     pub near: Vec<Near>,
+    /// Set when no definition matched: those names with the code around them, so the answer
+    /// needs no second call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<TopicGroup>>", optional))]
+    pub topic: Vec<TopicGroup>,
     /// What a `call` is, set when calls are listed.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -433,6 +440,22 @@ fn skipped_path(path: &str) -> bool {
         || SKIPPED_SUFFIXES.iter().any(|suffix| file.ends_with(suffix))
 }
 
+/// Whether `text` holds the lower-case ASCII `word`, letter case ignored.
+fn holds_ignoring_case(text: &[u8], word: &[u8]) -> bool {
+    let Some((first, rest)) = word.split_first() else {
+        return true;
+    };
+    if text.len() < word.len() {
+        return false;
+    }
+    let upper = first.to_ascii_uppercase();
+    let last = text.len() - word.len();
+    text[..=last]
+        .iter()
+        .enumerate()
+        .any(|(i, byte)| (byte == first || *byte == upper) && text[i + 1..i + word.len()].eq_ignore_ascii_case(rest))
+}
+
 fn snippet(line: &str) -> String {
     let line = line.trim();
     match line.char_indices().nth(SNIPPET_CHARS) {
@@ -443,6 +466,11 @@ fn snippet(line: &str) -> String {
 
 /// The matching lines of one file, or `None` for a file that is skipped, binary or has none.
 fn scan_file(root: &Path, path: &str, words: &Words) -> Option<RawFile> {
+    scan_text(path, &read_text(root, path)?, words)
+}
+
+/// The bytes of a file `find` searches: not in a skipped folder, not too large, not binary.
+fn read_text(root: &Path, path: &str) -> Option<Vec<u8>> {
     if skipped_path(path) {
         return None;
     }
@@ -454,11 +482,17 @@ fn scan_file(root: &Path, path: &str, words: &Words) -> Option<RawFile> {
     if bytes.iter().take(4096).any(|b| *b == 0) {
         return None;
     }
-    let src = String::from_utf8_lossy(&bytes);
+    Some(bytes)
+}
+
+/// The matching lines of one file, given its bytes.
+fn scan_text(path: &str, bytes: &[u8], words: &Words) -> Option<RawFile> {
+    // Checked on the bytes: most files hold no match, and those need no copy and no decoding.
     let longest = words.longest();
-    if longest.is_ascii() && !src.to_ascii_lowercase().contains(longest) {
+    if longest.is_ascii() && !holds_ignoring_case(bytes, longest.as_bytes()) {
         return None;
     }
+    let src = String::from_utf8_lossy(bytes);
     let head: String = src.chars().take(600).collect::<String>().to_ascii_lowercase();
     if GENERATED_MARKERS.iter().any(|marker| head.contains(marker)) {
         return None;
@@ -962,24 +996,49 @@ pub(crate) fn find(
     q: &CodeQuery,
     kind: Option<&str>,
 ) -> Result<FindResult, EngineError> {
+    crate::timing::stage("find: start");
     let text = q.target.trim();
     let tail = qualified(text);
     let words = Words::new(tail.unwrap_or(text))
         .ok_or_else(|| EngineError::Invalid("give a name or words to find".to_string()))?;
     let defs = definitions(conn, text, tail.is_some(), &words, kind)?;
+    crate::timing::stage("find: definitions");
 
     let mut all: Vec<Occurrence> = defs.iter().map(|d| d.occurrence.clone()).collect();
     // A kind asks for symbols only.
     if kind.is_none() {
         let root = repo.store.layout.root.clone();
-        let listing = list_files(repo, true);
-        let mut paths = listing.paths;
-        paths.sort();
-        paths.dedup();
-        let scanned: Vec<RawFile> = paths
-            .par_iter()
-            .filter_map(|path| scan_file(&root, path, &words))
-            .collect();
+        let list = || -> Result<Vec<String>, EngineError> {
+            let mut paths = list_files(repo, true).paths;
+            paths.sort();
+            paths.dedup();
+            Ok(paths)
+        };
+        let paths = match repo.freshness() {
+            Some(gate) => gate.kept("files", list)?,
+            None => std::sync::Arc::new(list()?),
+        };
+        crate::timing::stage("find: list files");
+        let scanned: Vec<RawFile> = match repo.freshness().filter(|gate| gate.is_watched()) {
+            // A server keeps the texts between calls: a search then reads memory, not every file.
+            Some(gate) => {
+                let texts = gate.kept("texts", || -> Result<Vec<(String, Vec<u8>)>, EngineError> {
+                    Ok(paths
+                        .par_iter()
+                        .filter_map(|path| Some((path.clone(), read_text(&root, path)?)))
+                        .collect())
+                })?;
+                texts
+                    .par_iter()
+                    .filter_map(|(path, bytes)| scan_text(path, bytes, &words))
+                    .collect()
+            }
+            None => paths
+                .par_iter()
+                .filter_map(|path| scan_file(&root, path, &words))
+                .collect(),
+        };
+        crate::timing::stage("find: scan files");
         let mut claimed = HashSet::new();
         for file in &scanned {
             all.extend(label_file(conn, file, &words, &defs, &mut claimed)?);
@@ -989,7 +1048,9 @@ pub(crate) fn find(
             .filter(|occurrence| occurrence.label != "definition")
             .map(|occurrence| (occurrence.path.clone(), occurrence.lines[0]))
             .collect();
+        crate::timing::stage("find: label lines");
         all.extend(graph_calls(&root, conn, &defs, &seen)?);
+        crate::timing::stage("find: graph calls");
     }
 
     let mut counts = FindCounts::default();
@@ -1009,6 +1070,7 @@ pub(crate) fn find(
     } else {
         Vec::new()
     };
+    crate::timing::stage("find: callers of callers");
     let mut caller_steps: Vec<u32> = (2..=CALLER_STEPS as u32)
         .map(|step| reached.iter().filter(|caller| caller.steps == step).count() as u32)
         .collect();
@@ -1074,10 +1136,16 @@ pub(crate) fn find(
     }
     let caveat = hits.iter().any(|h| h.label == "call").then(|| CALL_CAVEAT.to_string());
     let near = if defs.is_empty() {
-        code_near::near(conn, text, kind)?
+        code_near::near(repo, conn, text, kind)?
     } else {
         Vec::new()
     };
+    let topic = if defs.is_empty() && kind.is_none() {
+        crate::code_topic::picture(repo, conn, text)?
+    } else {
+        Vec::new()
+    };
+    crate::timing::stage("find: closest names");
     Ok(FindResult {
         query: text.to_string(),
         counts,
@@ -1090,6 +1158,7 @@ pub(crate) fn find(
         callers_omitted,
         caller_steps,
         near,
+        topic,
         caveat,
         note: still_building_note(conn)?,
     })

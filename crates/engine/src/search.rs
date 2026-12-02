@@ -78,6 +78,8 @@ pub struct SearchQuery {
     /// Stops adding hits once their printed lines would cost more than this
     /// (chars / 4); at least one hit is always returned.
     pub budget: Option<usize>,
+    /// How much of a section a hit shows, in characters; 0 is the short default.
+    pub snippet_chars: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -259,7 +261,12 @@ pub fn search(repo: &Repo, q: &SearchQuery) -> Result<SearchResult, EngineError>
     let mut dropped: Vec<String> = Vec::new();
     let mut spent = 0;
     // Snippets come from the candidate rows, so a hit past the limit costs no query.
-    let mut rest = ordered.into_iter().map(built);
+    let chars = if q.snippet_chars == 0 {
+        SNIPPET_CHARS
+    } else {
+        q.snippet_chars
+    };
+    let mut rest = ordered.into_iter().map(|item| built(item, chars));
     for hit in rest.by_ref() {
         let cost = hit.cost();
         if hits.len() == limit || q.budget.is_some_and(|b| !hits.is_empty() && spent + cost > b) {
@@ -286,12 +293,12 @@ enum Found {
     Symbol(Hit),
 }
 
-fn built(item: Found) -> Hit {
+fn built(item: Found, chars: usize) -> Hit {
     match item {
         Found::Symbol(hit) => hit,
         Found::Section(c) => {
             let mut hit = c.hit;
-            hit.snippet = snippet(&c.title, &c.text);
+            hit.snippet = snippet(&c.title, &c.text, chars);
             hit
         }
     }
@@ -508,12 +515,12 @@ fn body_of(text: &str) -> String {
     body.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `body_of` the section cut to `SNIPPET_CHARS`; the title when the section has no other text.
-fn snippet(title: &str, text: &str) -> String {
+/// `body_of` the section cut to `chars`; the title when the section has no other text.
+fn snippet(title: &str, text: &str, chars: usize) -> String {
     let flat = body_of(text);
     let flat = if flat.is_empty() { title.to_string() } else { flat };
-    if flat.chars().count() > SNIPPET_CHARS {
-        let cut: String = flat.chars().take(SNIPPET_CHARS).collect();
+    if flat.chars().count() > chars {
+        let cut: String = flat.chars().take(chars).collect();
         format!("{}…", cut.trim_end())
     } else {
         flat

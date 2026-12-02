@@ -64,6 +64,77 @@ pub struct ServeOpts {
     pub watch: bool,
     /// Open the page in the default browser.
     pub open: bool,
+    /// Started by a one-shot `stone` for the runs after it: stops when idle, when another build
+    /// asks, and at once when a server already runs.
+    pub background: bool,
+    /// The build that runs, as `stone --version` names it.
+    pub version: Option<String>,
+}
+
+/// How long a background server waits for a request before it stops.
+const IDLE: Duration = Duration::from_secs(30 * 60);
+/// How long a stopping server waits for open connections (the event stream never ends by itself).
+const DRAIN: Duration = Duration::from_secs(3);
+
+/// What a server knows about its own life: when it was last asked, and whether to stop.
+pub(crate) struct Life {
+    started: std::time::Instant,
+    /// Seconds after `started` of the last request.
+    last: std::sync::atomic::AtomicU64,
+    pub(crate) stop: tokio::sync::Notify,
+    pub(crate) background: bool,
+    pub(crate) version: Option<String>,
+}
+
+impl Life {
+    fn new(background: bool, version: Option<String>) -> Arc<Life> {
+        Arc::new(Life {
+            started: std::time::Instant::now(),
+            last: std::sync::atomic::AtomicU64::new(0),
+            stop: tokio::sync::Notify::new(),
+            background,
+            version,
+        })
+    }
+
+    fn touch(&self) {
+        self.last
+            .store(self.started.elapsed().as_secs(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn idle_for(&self) -> Duration {
+        let last = self.last.load(std::sync::atomic::Ordering::Relaxed);
+        Duration::from_secs(self.started.elapsed().as_secs().saturating_sub(last))
+    }
+}
+
+async fn touch(
+    axum::extract::State(life): axum::extract::State<Arc<Life>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    life.touch();
+    next.run(req).await
+}
+
+/// Resolves when a background server has been idle for `IDLE` with no native pass under way; never
+/// for a server a person started.
+async fn idle(life: Arc<Life>, root: std::path::PathBuf) {
+    if !life.background {
+        return std::future::pending().await;
+    }
+    // `STONE_SERVE_IDLE` is the wait in seconds, for a machine that wants it shorter or longer.
+    let wait = std::env::var("STONE_SERVE_IDLE")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .map_or(IDLE, Duration::from_secs);
+    let running = root.join(".stone").join("native").join("running");
+    loop {
+        tokio::time::sleep(Duration::from_secs(30).min(wait)).await;
+        if life.idle_for() >= wait && !running.exists() {
+            return;
+        }
+    }
 }
 
 impl Default for ServeOpts {
@@ -74,6 +145,8 @@ impl Default for ServeOpts {
             allow_host: Vec::new(),
             watch: true,
             open: false,
+            background: false,
+            version: None,
         }
     }
 }
@@ -258,6 +331,10 @@ pub fn watched_router(repo: Repo) -> Result<(Router, Watcher), ServerError> {
 
 /// Binds, prints the URL and serves until Ctrl+C.
 pub async fn serve(repo: Repo, opts: ServeOpts) -> Result<(), ServerError> {
+    if opts.background && carvestone_engine::served::alive() {
+        // Another run started a server first.
+        return Ok(());
+    }
     let listener = TcpListener::bind((opts.host.as_str(), opts.port))
         .await
         .map_err(|source| match source.kind() {
@@ -293,7 +370,15 @@ pub async fn serve(repo: Repo, opts: ServeOpts) -> Result<(), ServerError> {
     let repo = state.repo.clone();
     let router = app(state);
     tokio::spawn(warm(router.clone(), repo));
-    let hub = Arc::new(hub::Hub::new(&home_repo, router.clone(), hosts, opts.watch, max_age));
+    let life = Life::new(opts.background, opts.version.clone());
+    let hub = Arc::new(hub::Hub::new(
+        &home_repo,
+        router.clone(),
+        hosts,
+        opts.watch,
+        max_age,
+        Arc::clone(&life),
+    ));
     let url = format!("http://{local}/p/{}/", hub.home_name());
     println!("stone serve: {url}");
     if !local.ip().is_loopback() {
@@ -302,14 +387,29 @@ pub async fn serve(repo: Repo, opts: ServeOpts) -> Result<(), ServerError> {
     if opts.open {
         open_browser(&url);
     }
-    let router = hub::routes(hub, router);
+    let router = hub::routes(hub, router).layer(from_fn_with_state(Arc::clone(&life), touch));
     // One-shot `stone` runs find the server by this mark and let it vouch for the index.
     carvestone_engine::served::write_mark(local);
-    let served = axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await;
+    let stopping = Arc::new(tokio::sync::Notify::new());
+    let signal = {
+        let (life, stopping) = (Arc::clone(&life), Arc::clone(&stopping));
+        let root = home_repo.store.layout.root.clone();
+        async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = life.stop.notified() => {}
+                _ = idle(Arc::clone(&life), root) => {}
+            }
+            stopping.notify_one();
+        }
+    };
+    let served = tokio::select! {
+        served = axum::serve(listener, router).with_graceful_shutdown(signal) => served,
+        _ = async {
+            stopping.notified().await;
+            tokio::time::sleep(DRAIN).await;
+        } => Ok(()),
+    };
     carvestone_engine::served::clear_mark(local);
     served?;
     Ok(())

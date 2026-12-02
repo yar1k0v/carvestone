@@ -137,15 +137,33 @@ fn roots(repo: &Repo) -> Vec<PathBuf> {
     kept
 }
 
+/// A path no reader waits for: inside `.stone`, `target` or `node_modules`, or one of those
+/// folders itself. Every run of `stone` writes `.stone`, and a read that waited for the watcher
+/// to handle that would wait on itself. `.git` is kept: its log says that HEAD moved.
+fn noise(base: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(base) else {
+        return false;
+    };
+    rel.components().any(|part| {
+        part.as_os_str()
+            .to_str()
+            .is_some_and(|name| name != ".git" && IGNORED.contains(&name))
+    })
+}
+
 pub(crate) fn start(repo: Repo, bus: Bus, native: Native, quiet: Quiet) -> Result<Watcher, ServerError> {
     let (tx, rx) = mpsc::channel::<Msg>();
     let heard = quiet.clone();
+    let within = repo.store.layout.root.clone();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| match res {
         // Linux reports a finished write as `Access(Close(Write))`; every other access (open,
         // read) changes nothing.
         Ok(event) if matches!(event.kind, EventKind::Access(kind) if kind != AccessKind::Close(AccessMode::Write)) => {}
         Ok(event) => {
             for path in event.paths {
+                if noise(&within, &path) {
+                    continue;
+                }
                 heard.heard();
                 let _ = tx.send(Msg::Path(path));
             }

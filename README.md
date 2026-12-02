@@ -39,7 +39,7 @@ Three commands answer most questions about a codebase. The outputs below are fro
 **Where is a name defined, and what uses it?**
 
 ```text
-$ stone code find resolve_target --limit 3
+$ stone find resolve_target --limit 3
 resolve_target  · 1 definition · 6 calls · 8 references · 12 docs
 
 definitions
@@ -56,7 +56,7 @@ calls
 **Not sure of the name?** Describe it, or write it from memory. When no definition matches, `find` lists the closest names.
 
 ```text
-$ stone code find "resolve target path"
+$ stone find resolve target path
 no matches for "resolve target path"
 
 closest names
@@ -95,8 +95,8 @@ changes with:
 
 | Command | Answers |
 | --- | --- |
-| `stone code find <name or words>` | Every occurrence of a name, labelled; the closest names when nothing is defined under it |
-| `stone code find <name> --callers` | What calls the callers, up to 3 steps away |
+| `stone find <name or words>` | A name: every occurrence, labelled. A topic: the closest code with what implements and uses it. Then the docs, tasks and decisions |
+| `stone find <name> --callers` | What calls the callers, up to 3 steps away |
 | `stone code outline <file, folder or type>` | What it declares, with line ranges |
 | `stone history <path>[:line]` | Which commits, tasks, plans and decisions stand behind this code, and what changes with it |
 | `stone history <id>` | How an item changed, with diffs |
@@ -203,7 +203,7 @@ The `stone` folder in this repo is a live store. It holds the tasks, decisions a
 ```bash
 stone list
 stone arch hld
-stone search "scip"
+stone find scip
 ```
 
 ## Development

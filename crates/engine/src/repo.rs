@@ -203,6 +203,28 @@ impl Repo {
         })
     }
 
+    /// `repos`, found once per state of the tree by a server that watches it.
+    pub(crate) fn repos_kept(&self) -> std::sync::Arc<Repos> {
+        let found = || Ok::<Repos, std::convert::Infallible>(self.repos());
+        let kept = match self.freshness() {
+            Some(gate) => gate.kept("repos", found),
+            None => found().map(std::sync::Arc::new),
+        };
+        match kept {
+            Ok(repos) => repos,
+            Err(never) => match never {},
+        }
+    }
+
+    /// `snapshot` for a read, parsed once per state of the tree by a server that watches it. A
+    /// write takes `snapshot`: it must see the items another process wrote a moment ago.
+    pub(crate) fn snapshot_kept(&self) -> Result<std::sync::Arc<Snapshot>, EngineError> {
+        match self.freshness() {
+            Some(gate) => gate.kept("items", || self.snapshot()),
+            None => self.snapshot().map(std::sync::Arc::new),
+        }
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot, EngineError> {
         Ok(Snapshot {
             entries: self.store.scan()?,

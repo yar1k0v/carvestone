@@ -187,7 +187,7 @@ pub fn symbol(repo: &Repo, q: &CodeQuery) -> Result<SymbolPage, EngineError> {
     let map = code_map(repo, conn)?;
     let Some(first) = target.ids.iter().find_map(|id| map.syms.get(id)) else {
         return Err(EngineError::Invalid(format!(
-            "`{}` has no declaration; try `stone code find {}`",
+            "`{}` has no declaration; try `stone find {}`",
             q.target, q.target
         )));
     };

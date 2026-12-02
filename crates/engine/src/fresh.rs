@@ -5,6 +5,8 @@
 //! the repo (`Repo::with_freshness`) lets one refresh serve them all: concurrent reads wait for
 //! the same run, and later reads skip it until something says the tree moved.
 
+use std::any::Any;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -30,6 +32,9 @@ enum State {
     Stale,
 }
 
+/// A value and the `generation` it was computed at.
+type Kept = (u64, Arc<dyn Any + Send + Sync>);
+
 /// When a repo's index needs another refresh.
 #[derive(Debug)]
 pub struct Freshness {
@@ -43,6 +48,8 @@ pub struct Freshness {
     done: Mutex<Option<Done>>,
     /// Held for the length of a refresh, so only one runs.
     running: Arc<Mutex<()>>,
+    /// What was computed at one `generation` and holds until the next, by name.
+    kept: Mutex<HashMap<&'static str, Kept>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -61,7 +68,35 @@ impl Freshness {
             generation: AtomicU64::new(0),
             done: Mutex::new(None),
             running: Arc::new(Mutex::new(())),
+            kept: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// What `make` computes, once per `generation`: the file list, the repos, the items. Only a
+    /// watched gate keeps it, since its watcher says when the tree moved; any other gate computes
+    /// it every time.
+    pub(crate) fn kept<T: Any + Send + Sync, E>(
+        &self,
+        name: &'static str,
+        make: impl FnOnce() -> Result<T, E>,
+    ) -> Result<Arc<T>, E> {
+        if !self.watched {
+            return make().map(Arc::new);
+        }
+        // Read before the work: a change during it leaves the value under the old generation,
+        // and the next read computes it again.
+        let generation = self.generation();
+        let held = locked(&self.kept)
+            .get(name)
+            .filter(|(at, _)| *at == generation)
+            .and_then(|(_, value)| Arc::clone(value).downcast::<T>().ok());
+        if let Some(value) = held {
+            return Ok(value);
+        }
+        let value = Arc::new(make()?);
+        let any: Arc<dyn Any + Send + Sync> = value.clone();
+        locked(&self.kept).insert(name, (generation, any));
+        Ok(value)
     }
 
     /// A gate whose index something else has just brought up to date: a running server vouched
@@ -105,6 +140,11 @@ impl Freshness {
     /// Changes whenever a cached answer may no longer hold.
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::SeqCst)
+    }
+
+    /// A file watcher reports changes to this gate, so what `kept` holds stays true.
+    pub(crate) fn is_watched(&self) -> bool {
+        self.watched
     }
 
     /// The index needs no refresh right now.

@@ -113,6 +113,7 @@ impl Repo {
             .current_dir(&self.0)
             .args(args)
             .env("STONE_AGENT", "claude-code")
+            .env("STONE_SERVE", "off")
             .env_remove("STONE_ROOT")
             .stdin(Stdio::null())
             .output()

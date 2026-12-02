@@ -36,6 +36,7 @@ pub(crate) struct Hub {
     hosts: Arc<AllowedHosts>,
     watch: bool,
     max_age: std::time::Duration,
+    life: Arc<crate::Life>,
     /// Opened projects by lower-case name; the watcher lives as long as the entry.
     opened: Mutex<HashMap<String, (Router, Option<Watcher>)>>,
 }
@@ -50,6 +51,7 @@ impl Hub {
         hosts: Arc<AllowedHosts>,
         watch: bool,
         max_age: std::time::Duration,
+        life: Arc<crate::Life>,
     ) -> Hub {
         let list_file = projects::default_file().ok();
         let root = home_repo.store.layout.root.clone();
@@ -70,6 +72,7 @@ impl Hub {
             hosts,
             watch,
             max_age,
+            life,
             opened: Mutex::new(opened),
         }
     }
@@ -96,6 +99,46 @@ impl Hub {
             .into_iter()
             .find(|p| p.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| ApiError::not_found(format!("no listed project is named {name}")))?;
+        self.open(&project)
+    }
+
+    /// The API router of the project a one-shot `stone` asks about. A background server asked by
+    /// another build stops, so the next run starts its own build; `same_build` refuses another
+    /// build on any server, for answers whose shape the two builds may not share.
+    fn asked(&self, query: &ServedQuery, same_build: bool) -> Result<Router, ApiError> {
+        let life = &self.life;
+        let other = matches!((&query.v, &life.version), (Some(asks), Some(runs)) if asks != runs);
+        if other && life.background {
+            life.stop.notify_one();
+        }
+        if other && (life.background || same_build) {
+            return Err(ApiError::not_found("this server is another build"));
+        }
+        let root = std::path::Path::new(&query.root);
+        let home = std::slice::from_ref(&self.home);
+        let listed = projects::find_by_path(home, root).or_else(|| projects::find_by_path(&self.listed(), root));
+        let project = match listed {
+            Some(project) => project,
+            None if root.is_absolute() && root.join("stone").join("config.yml").is_file() => {
+                let path = root.display().to_string().replace('\\', "/");
+                ListedProject {
+                    // No listed name starts with `@`: a name is one URL segment.
+                    name: format!("@{path}"),
+                    path,
+                    present: true,
+                }
+            }
+            None => return Err(ApiError::not_found("this server holds no project in that folder")),
+        };
+        self.open(&project)
+    }
+
+    /// The API router of `project`, listed or not, opening it on first use.
+    fn open(&self, project: &ListedProject) -> Result<Router, ApiError> {
+        let key = project.name.to_lowercase();
+        if let Some((router, _)) = self.opened.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
+            return Ok(router.clone());
+        }
         let repo = Repo::open(std::path::Path::new(&project.path)).map_err(ApiError::from)?;
         let state = lasting(
             AppState {
@@ -198,26 +241,56 @@ async fn project_api(State(hub): State<Shared>, Path((name, rest)): Path<(String
 #[derive(Deserialize)]
 struct ServedQuery {
     root: String,
+    /// The build that asks.
+    v: Option<String>,
 }
 
 /// Settles the index of the project whose folder is `root`, for a one-shot `stone` that then
-/// reads it without a refresh of its own. A folder this server does not hold gets a 404, and
-/// that run refreshes itself.
+/// reads it without a refresh of its own. A folder with a store that is not listed is opened for
+/// as long as the server runs; a folder without one gets a 404, and that run refreshes itself.
+/// A background server asked by another build stops, so the next run starts its own build.
 async fn served(State(hub): State<Shared>, Q(query): Q<ServedQuery>, req: Request) -> Response {
-    let root = std::path::Path::new(&query.root);
-    let home = std::slice::from_ref(&hub.0.home);
-    let Some(project) = projects::find_by_path(home, root).or_else(|| projects::find_by_path(&hub.0.listed(), root))
-    else {
-        return ApiError::not_found("this server holds no project in that folder").into_response();
-    };
-    let router = match hub.0.router(&project.name) {
+    let router = match hub.0.asked(&query, false) {
         Ok(router) => router,
         Err(err) => return err.into_response(),
     };
-    let (mut parts, body) = req.into_parts();
-    parts.uri = Uri::from_static("/api/fresh");
-    parts.extensions = Default::default();
-    match router.oneshot(Request::from_parts(parts, body)).await {
+    forward(router, req.headers(), Uri::from_static("/api/fresh")).await
+}
+
+/// `stone code find` and `stone history <file>` answered here for a one-shot `stone` of the same
+/// build: the index is settled first, then the answer comes from this process, which keeps the
+/// file list, the repos and the items between calls.
+async fn served_op(
+    State(hub): State<Shared>,
+    Path(op): Path<String>,
+    Q(query): Q<ServedQuery>,
+    req: Request,
+) -> Response {
+    let api = match op.as_str() {
+        "code/find" => "/api/code/find",
+        "why" => "/api/why",
+        _ => return ApiError::not_found(format!("no answer is served for {op}")).into_response(),
+    };
+    let router = match hub.0.asked(&query, true) {
+        Ok(router) => router,
+        Err(err) => return err.into_response(),
+    };
+    let fresh = forward(router.clone(), req.headers(), Uri::from_static("/api/fresh")).await;
+    if !fresh.status().is_success() {
+        return fresh;
+    }
+    let Ok(uri) = format!("{api}?{}", req.uri().query().unwrap_or_default()).parse::<Uri>() else {
+        return ApiError::bad_request("the query cannot be read").into_response();
+    };
+    forward(router, req.headers(), uri).await
+}
+
+/// A GET of `uri` on a project's own API, with the caller's headers (the host check reads them).
+async fn forward(router: Router, headers: &axum::http::HeaderMap, uri: Uri) -> Response {
+    let mut request = Request::new(Body::empty());
+    *request.uri_mut() = uri;
+    *request.headers_mut() = headers.clone();
+    match router.oneshot(request).await {
         Ok(response) => response,
         Err(never) => match never {},
     }
@@ -242,6 +315,7 @@ pub(crate) fn routes(hub: Arc<Hub>, fallback: Router) -> Router {
     let projects = Router::new()
         .route("/api/projects", get(list).post(add))
         .route("/api/served", get(served))
+        .route("/api/served/{*op}", get(served_op))
         .route("/p/{name}/api/projects", get(list).post(add))
         .route("/p/{name}/api/{*rest}", any(project_api))
         .route("/p/{name}", get(project_page))

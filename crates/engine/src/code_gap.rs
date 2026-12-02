@@ -18,9 +18,14 @@ pub(crate) enum Asked<'a> {
 pub(crate) fn gap(conn: &Connection, asked: Asked, terms: &[&str]) -> Result<String, EngineError> {
     let first = match asked {
         Asked::Lang(lang) => {
+            // The two tables, not the `edge_ends` view over them: read whole, the view takes tens of
+            // seconds on a large product, and which kinds exist is the same either way.
             let mut stmt = conn.prepare(
-                "SELECT DISTINCT e.kind FROM edge_ends e JOIN files f ON f.id = e.file_id \
-                 WHERE f.lang = ?1 ORDER BY e.kind",
+                "SELECT kind FROM (\
+                   SELECT DISTINCT e.kind AS kind FROM edges e JOIN files f ON f.id = e.file_id WHERE f.lang = ?1 \
+                   UNION \
+                   SELECT DISTINCT n.kind FROM native_edges n JOIN files f ON f.id = n.file_id WHERE f.lang = ?1\
+                 ) ORDER BY kind",
             )?;
             let kinds: Vec<String> = stmt.query_map([lang], |row| row.get(0))?.collect::<Result<_, _>>()?;
             if kinds.is_empty() {

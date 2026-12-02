@@ -213,6 +213,7 @@ pub const CLI_COMMANDS: &[&str] = &[
     "arch",
     "get",
     "list",
+    "find",
     "search",
     "code",
     "project",

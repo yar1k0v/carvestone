@@ -138,6 +138,7 @@ fn search_tool(repo: &Repo, args: SearchArgs) -> Result<carvestone_engine::searc
             milestone: args.milestone,
             limit: args.limit.unwrap_or(SEARCH_LIMIT),
             budget: Some(args.budget.unwrap_or(SEARCH_BUDGET)),
+            snippet_chars: 0,
         },
     )
 }

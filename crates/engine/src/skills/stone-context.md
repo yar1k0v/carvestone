@@ -1,6 +1,6 @@
 ---
 name: stone-context
-description: Finds what a project's stone store knows about a question before any code is read, through the map, context, search, brief and code queries. Use when the repo has a stone/ folder and someone asks "what do we know about X", "where is X", "why is X like this"; when asked about the project, a feature, a component, a decision or a piece of code, or before exploring an unfamiliar part of the repo. Not for taking or finishing a task (stone-task), changing architecture or decisions (stone-architecture), or saving a lesson (stone-memory).
+description: Finds what a project's stone store knows about a question before any code is read, through the map, context, find, brief and code queries. Use when the repo has a stone/ folder and someone asks "what do we know about X", "where is X", "why is X like this"; when asked about the project, a feature, a component, a decision or a piece of code, or before exploring an unfamiliar part of the repo. Not for taking or finishing a task (stone-task), changing architecture or decisions (stone-architecture), or saving a lesson (stone-memory).
 metadata:
   type: workflow
 ---
@@ -14,9 +14,9 @@ Stone holds the project's docs, plans, tasks, decisions and architecture as item
 Work through the steps in order and keep a checklist of them. A step that cannot be done is reported, not skipped.
 
 1. **Orient.** When this session has no map yet, run `{stone} context --tree`. Each line is one item: `[..]` holds its health signals (stale, blocked, no components, no tasks, no code, check N, changed Nd), and the line ends with the `{stone} brief <id>` that goes one level deeper. Under the map comes the start of the likely next task's brief. Done when you know which feature or work line the question belongs to.
-2. **Route.** Default: `{stone} context "<question or id>"`, which walks the question top-down (business, product, feature, spec, architecture, decisions, open work, code) and names the missing levels. Use `{stone} search "<words>"` instead when you look for a phrase, not a topic. Done when you hold the ids that answer the question, or know that none exists.
+2. **Route.** Default: `{stone} context "<question or id>"`, which walks the question top-down (business, product, feature, spec, architecture, decisions, open work, code) and names the missing levels. Use `{stone} find <name or words>` instead when you look for code, a name or a phrase: one call returns the code with what implements and uses it, then the docs, tasks and decisions. Done when you hold the ids that answer the question, or know that none exists.
 3. **Drill.** Open the best line with the command it ends with: `{stone} brief <id>` for an item with its links, backlinks, code and finished tasks, `{stone} get <id>#<anchor>` for one section. Done when the answer is in hand, or after three drills without one.
-4. **Code.** When the answer needs code (the question names code, or a brief lists code), `{stone} code find <name>`, then `{stone} code outline <file>` and read only the ranges you need. Done when each file you open was named by stone or by a line range, or the step is reported as not needed.
+4. **Code.** When the answer needs code (the question names code, or a brief lists code), `{stone} find <name or words>` (one call answers a name or a topic), then `{stone} code outline <file>` and read only the ranges you need. Done when each file you open was named by stone or by a line range, or the step is reported as not needed.
 5. **Check.** Reopen each id you quote with `{stone} get <id>#<anchor>` and confirm the quote; fix and recheck, at most 2 rounds. Quote ids as stone prints them. Done when every quote matches its source and every fact carries its id or file, or is marked as not found in stone.
 
 ## Example
@@ -30,7 +30,7 @@ Question: "what blocks the planner work?". `{stone} context --tree` shows `featu
 
 ## Gotchas
 
-- A search hit is a pointer, not the answer: open it with `{stone} get <id>#<anchor>` before quoting it.
+- A doc, task or decision hit of `{stone} find` shows the start of a section: open it with `{stone} get <id>#<anchor>` before quoting more than that.
 - A line tagged `stale` may describe code that moved on: confirm against the code before you trust it.
 - Grep finds text, not meaning: use it only for text stone does not index (config values, log messages), after stone came back empty.
 

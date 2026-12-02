@@ -30,7 +30,7 @@ fn read_and_grep_get_a_note_only_when_the_index_answers() {
     let repo = store.repo();
     let absolute = store.path("src/util.rs").display().to_string();
     let outline = "stone indexes src/util.rs: `stone code outline src/util.rs` lists its symbols with line ranges; then Read only the range you need.";
-    let find = "`stone code find helper` answers this from the index.";
+    let find = "`stone find helper` answers this from the index.";
     let rows: [(&str, serde_json::Value, Option<&str>); 8] = [
         (
             "read indexed file",

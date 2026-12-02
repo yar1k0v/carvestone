@@ -356,7 +356,7 @@ pub(crate) fn resolve_target(repo: &Repo, conn: &Connection, input: &str) -> Res
                     PathGuess::Closest(_) => {}
                 }
             } else {
-                let close: Vec<String> = code_near::near(conn, &text, None)?
+                let close: Vec<String> = code_near::near(repo, conn, &text, None)?
                     .into_iter()
                     .take(3)
                     .map(|near| format!("{} ({}:{})", near.symbol, near.path, near.line))
@@ -369,7 +369,7 @@ pub(crate) fn resolve_target(repo: &Repo, conn: &Connection, input: &str) -> Res
                 }
             }
             Err(EngineError::Invalid(format!(
-                "no symbol or file matches `{text}`; try `stone code find {text}`"
+                "no symbol or file matches `{text}`; try `stone find {text}`"
             )))
         }
         [qname] => Ok(Target {

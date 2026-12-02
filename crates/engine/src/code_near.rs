@@ -6,17 +6,24 @@
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::code_find::{line_parts, short_qname};
 use crate::code_rank::is_test_path;
-use crate::repo::EngineError;
+use crate::repo::{EngineError, Repo};
 
 /// How many names are offered.
 const NEAR_SHOWN: usize = 5;
 /// A query word in the name counts this much more than one in the path.
 const NAME_WEIGHT: f64 = 10.0;
 const PATH_WEIGHT: f64 = 3.0;
+/// A query word in the doc comment: what the name is about, said in other words than its own.
+const DOC_WEIGHT: f64 = 2.0;
+/// Words of a question that name nothing in code.
+const FILLER: &[&str] = &[
+    "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "each", "for", "from", "how", "in", "into", "is",
+    "it", "of", "on", "or", "per", "that", "the", "this", "to", "what", "when", "where", "which", "who", "why", "with",
+];
 /// A word that only shares its start with a part (`sort`, `sorting`) counts less than the word itself.
 const STEM_MATCH: f64 = 0.8;
 /// Names in tests rank below the code they test.
@@ -28,7 +35,7 @@ const B: f64 = 0.75;
 const MAX_EDITS: usize = 2;
 
 /// A name close to the query.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Near {
     pub symbol: String,
@@ -37,12 +44,52 @@ pub struct Near {
     pub line: u32,
 }
 
+/// How well each query word matches a name, its path and its doc comment, and how many parts the
+/// name has.
+type Matched = (Vec<f64>, Vec<f64>, Vec<f64>, usize);
+
+/// A name that can be offered, with its parts and those of its path split once.
 struct Row {
+    id: i64,
     name: String,
     qname: String,
     kind: String,
     path: String,
     line: u32,
+    name_parts: Vec<String>,
+    path_parts: Vec<String>,
+    /// The distinct words of its doc comment.
+    doc_parts: Vec<String>,
+}
+
+/// The names of one kind, or the functions, methods and types when `kind` is `None`.
+fn rows(conn: &Connection, kind: Option<&str>) -> Result<Vec<Row>, EngineError> {
+    let mut stmt = conn.prepare(
+        "SELECT s.name, s.qname, s.kind, f.path, s.line_start, s.id, s.doc FROM symbols s JOIN files f ON f.id = s.file_id \
+         WHERE (?1 IS NULL AND s.kind IN ('function', 'method', 'type')) OR s.kind = ?1",
+    )?;
+    let rows = stmt
+        .query_map(params![kind], |row| {
+            let name: String = row.get(0)?;
+            let path: String = row.get(3)?;
+            let doc: Option<String> = row.get(6)?;
+            let mut doc_parts = doc.as_deref().map(parts_of).unwrap_or_default();
+            doc_parts.sort_unstable();
+            doc_parts.dedup();
+            Ok(Row {
+                doc_parts,
+                name_parts: parts_of(&name),
+                path_parts: parts_of(&path),
+                name,
+                qname: row.get(1)?,
+                kind: row.get(2)?,
+                path,
+                line: row.get(4)?,
+                id: row.get(5)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
 }
 
 /// How well a query word matches one part of a name: 1 for the word itself, `STEM_MATCH` when they
@@ -116,50 +163,69 @@ fn parts_of(text: &str) -> Vec<String> {
 }
 
 /// The functions, methods and types closest to `text`, best first. `kind` narrows them to one kind.
-pub(crate) fn near(conn: &Connection, text: &str, kind: Option<&str>) -> Result<Vec<Near>, EngineError> {
+/// A server keeps the names between calls.
+pub(crate) fn near(repo: &Repo, conn: &Connection, text: &str, kind: Option<&str>) -> Result<Vec<Near>, EngineError> {
+    Ok(ranked(repo, conn, text, kind, NEAR_SHOWN)?
+        .into_iter()
+        .map(|(_, near)| near)
+        .collect())
+}
+
+/// The `shown` closest names with the ids of their symbols, best first.
+pub(crate) fn ranked(
+    repo: &Repo,
+    conn: &Connection,
+    text: &str,
+    kind: Option<&str>,
+    shown: usize,
+) -> Result<Vec<(i64, Near)>, EngineError> {
     let mut words: Vec<String> = Vec::new();
     for part in parts_of(text) {
         if part.chars().count() >= 2 && !words.contains(&part) {
             words.push(part);
         }
     }
+    // A question keeps the words that can name code; a single word is taken as written.
+    let named: Vec<String> = words
+        .iter()
+        .filter(|word| !FILLER.contains(&word.as_str()))
+        .cloned()
+        .collect();
+    if words.len() > 1 && !named.is_empty() {
+        words = named;
+    }
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let mut stmt = conn.prepare(
-        "SELECT s.name, s.qname, s.kind, f.path, s.line_start FROM symbols s JOIN files f ON f.id = s.file_id \
-         WHERE (?1 IS NULL AND s.kind IN ('function', 'method', 'type')) OR s.kind = ?1",
-    )?;
-    let rows: Vec<Row> = stmt
-        .query_map(params![kind], |row| {
-            Ok(Row {
-                name: row.get(0)?,
-                qname: row.get(1)?,
-                kind: row.get(2)?,
-                path: row.get(3)?,
-                line: row.get(4)?,
-            })
-        })?
-        .collect::<Result<_, _>>()?;
+    // Several words are a topic, which a doc comment may describe in words the name lacks.
+    let topic = words.len() > 1;
+    let rows = match (repo.freshness(), kind) {
+        (Some(gate), None) => gate.kept("names", || rows(conn, None))?,
+        _ => std::sync::Arc::new(rows(conn, kind)?),
+    };
     if rows.is_empty() {
         return Ok(Vec::new());
     }
 
     let mut cache: HashMap<String, Vec<f64>> = HashMap::new();
-    let mut matched: Vec<(Vec<f64>, Vec<f64>, usize)> = Vec::with_capacity(rows.len());
+    let mut matched: Vec<Matched> = Vec::with_capacity(rows.len());
     let mut holding = vec![0usize; words.len()];
     let mut name_parts_total = 0usize;
-    for row in &rows {
-        let name_parts = parts_of(&row.name);
-        let in_name = word_matches(&words, &name_parts, &mut cache);
-        let in_path = word_matches(&words, &parts_of(&row.path), &mut cache);
+    for row in rows.iter() {
+        let in_name = word_matches(&words, &row.name_parts, &mut cache);
+        let in_path = word_matches(&words, &row.path_parts, &mut cache);
+        let in_doc = if topic {
+            word_matches(&words, &row.doc_parts, &mut cache)
+        } else {
+            vec![0.0; words.len()]
+        };
         for (i, count) in holding.iter_mut().enumerate() {
-            if in_name[i] > 0.0 || in_path[i] > 0.0 {
+            if in_name[i] > 0.0 || in_path[i] > 0.0 || in_doc[i] > 0.0 {
                 *count += 1;
             }
         }
-        name_parts_total += name_parts.len();
-        matched.push((in_name, in_path, name_parts.len()));
+        name_parts_total += row.name_parts.len();
+        matched.push((in_name, in_path, in_doc, row.name_parts.len()));
     }
     let total = rows.len() as f64;
     let average = (name_parts_total as f64 / total).max(1.0);
@@ -174,23 +240,30 @@ pub(crate) fn near(conn: &Connection, text: &str, kind: Option<&str>) -> Result<
         .filter(|chars| chars.len() >= 4);
 
     let mut scored: Vec<(f64, &Row)> = Vec::new();
-    for (row, (in_name, in_path, name_len)) in rows.iter().zip(&matched) {
+    for (row, (in_name, in_path, in_doc, name_len)) in rows.iter().zip(&matched) {
         let length = (K1 + 1.0) / (1.0 + K1 * (1.0 - B + B * *name_len as f64 / average));
         let mut score = 0.0;
         let mut words_matched = 0usize;
         let mut named = false;
         for i in 0..words.len() {
-            if in_name[i] > 0.0 || in_path[i] > 0.0 {
+            if in_name[i] > 0.0 || in_path[i] > 0.0 || in_doc[i] > 0.0 {
                 words_matched += 1;
             }
-            named = named || in_name[i] > 0.0;
-            score += rarity[i] * (NAME_WEIGHT * in_name[i] * length + PATH_WEIGHT * in_path[i]);
+            named = named || in_name[i] > 0.0 || in_doc[i] > 0.0;
+            score +=
+                rarity[i] * (NAME_WEIGHT * in_name[i] * length + PATH_WEIGHT * in_path[i] + DOC_WEIGHT * in_doc[i]);
         }
         // A file's path alone would offer every name in the file.
         if !named {
             score = 0.0;
         }
-        score *= 0.5 + 0.5 * words_matched as f64 / words.len() as f64;
+        // A topic is the words together: a name holding one of four says little.
+        let share = words_matched as f64 / words.len() as f64;
+        score *= if topic {
+            0.2 + 0.8 * share * share
+        } else {
+            0.5 + 0.5 * share
+        };
         if let Some(whole) = &whole {
             let name: Vec<char> = row.name.to_lowercase().chars().collect();
             if let Some(n) = edits(whole, &name, MAX_EDITS) {
@@ -216,13 +289,16 @@ pub(crate) fn near(conn: &Connection, text: &str, kind: Option<&str>) -> Result<
         if !seen.insert((row.name.as_str(), row.path.as_str())) {
             continue;
         }
-        out.push(Near {
-            symbol: short_name(&row.qname),
-            kind: row.kind.clone(),
-            path: row.path.clone(),
-            line: row.line,
-        });
-        if out.len() == NEAR_SHOWN {
+        out.push((
+            row.id,
+            Near {
+                symbol: short_name(&row.qname),
+                kind: row.kind.clone(),
+                path: row.path.clone(),
+                line: row.line,
+            },
+        ));
+        if out.len() == shown {
             break;
         }
     }

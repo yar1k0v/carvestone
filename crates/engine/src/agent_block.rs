@@ -25,14 +25,17 @@ const TABLE: &[(&str, &str)] = &[
         "`stone context \"<question>\"`",
     ),
     ("Everything one task needs to start", "`stone brief <task>`"),
-    ("Find something by its words", "`stone search \"words\"`"),
+    (
+        "Find code, docs, tasks or decisions by a name or by topic",
+        "`stone find <name or words>`",
+    ),
     (
         "Read an item, or one section of it",
         "`stone get <id>`, `stone get <id>#<section>`",
     ),
     (
         "Where a name is defined and used, what a file declares",
-        "`stone code find <name>`, `stone code outline <file>`",
+        "`stone find <name>`, `stone code outline <file>`",
     ),
     (
         "Lessons from earlier sessions",

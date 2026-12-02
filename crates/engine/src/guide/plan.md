@@ -2,7 +2,7 @@
 
 Plans and tasks live in the store, so the next agent finds them without the chat.
 
-1. Existing items: `stone get <plan-id>` and `stone search "the words of the task"` show what is already written, so an item that already says it is reused.
+1. Existing items: `stone get <plan-id>` and `stone find the words of the task` show what is already written, so an item that already says it is reused.
 2. A task is one step that can finish on its own. `stone new task --title "..."` takes the next number and accepts `--set milestone=M-1 --set priority=high --set depends_on=<id>,<id>`; numbers are never typed by hand.
 3. The description holds the purpose: `stone new task --section description --text "..."` or `stone edit <id> --section description --text "..."`.
 4. Acceptance criteria are the finish line, a checkbox per command to run: `--section acceptance-criteria --text "- [ ] <the command that proves it>"`. A task with no finish line is only a note.

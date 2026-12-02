@@ -10,7 +10,7 @@ use carvestone_core::{DocKind, ItemType};
 use carvestone_store::Entry;
 use globset::GlobBuilder;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::check_links::{CodeLink, CodeResolver};
 use crate::code_near::{PathGuess, guess_path};
@@ -27,7 +27,7 @@ const RECENT: usize = 5;
 const CO_CHANGES: usize = 5;
 
 /// A commit that explains the file or line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CommitRef {
     /// Empty for a change that is not committed yet.
@@ -39,7 +39,7 @@ pub struct CommitRef {
 }
 
 /// A task, plan, decision or doc that explains the file, and how it was found.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Related {
     pub id: String,
@@ -52,7 +52,7 @@ pub struct Related {
 }
 
 /// A file that commits change together with this one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CoChange {
     pub path: String,
@@ -60,7 +60,7 @@ pub struct CoChange {
     pub commits: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Why {
     pub path: String,
@@ -72,7 +72,7 @@ pub struct Why {
     pub decisions: Vec<Related>,
     pub docs: Vec<Related>,
     /// Files that usually change in the same commit, most often first; for a whole file only.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<CoChange>>", optional))]
     pub changes_with: Vec<CoChange>,
     /// `component` or `path` when the commits named nothing; absent otherwise.
@@ -82,7 +82,7 @@ pub struct Why {
     /// The budget cut lines off.
     pub truncated: bool,
     /// Entries the budget left out.
-    #[serde(skip_serializing_if = "crate::code::is_zero")]
+    #[serde(default, skip_serializing_if = "crate::code::is_zero")]
     #[cfg_attr(feature = "ts", ts(as = "Option<usize>", optional))]
     pub omitted: usize,
     /// The size of the entries the budget left out.
@@ -290,7 +290,7 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
         )));
     }
     // Git speaks in the paths of the repo that holds the file; everything stored stays root-relative.
-    let repos = repo.repos();
+    let repos = repo.repos_kept();
     let Some((one, inner)) = repos.repo_of(&path) else {
         // A missing or too old git is a problem of the machine, not of the folder.
         carvestone_git::check_installed()?;
@@ -298,12 +298,19 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
             "{path} is not under git; run `git init` in its folder or list the folder in code_roots"
         )));
     };
+    crate::timing::stage("history: find the repo");
     let git = one.git();
-    if !git.is_tracked(&inner)? {
+    // Four git processes at once: they wait for the slowest, not for the sum.
+    let ((tracked, shallow), (head, log)) = rayon::join(
+        || rayon::join(|| git.is_tracked(&inner), || git.is_shallow()),
+        || rayon::join(|| git.head_blob(&inner), || git.file_log(&inner, true, RECENT)),
+    );
+    if !tracked? {
         return Err(EngineError::Invalid(format!(
             "{path} is not tracked by git; run `git add`"
         )));
     }
+    crate::timing::stage("history: git");
     if let Some(n) = line {
         let bytes = std::fs::read(root.join(&path))
             .map_err(|_| EngineError::Invalid(format!("{path} cannot be read; restore it or check the path")))?;
@@ -318,9 +325,14 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
     }
 
     refresh(repo)?;
-    ensure_filled(repo)?;
-    let shallow = git.is_shallow().unwrap_or(false);
-    let in_head = git.head_blob(&inner)?.is_some();
+    crate::timing::stage("history: refresh");
+    // A server that vouched for the index says whether the commit cache is whole.
+    if repo.freshness().and_then(|gate| gate.history_complete()) != Some(true) {
+        ensure_filled(repo)?;
+    }
+    crate::timing::stage("history: fill commits");
+    let shallow = shallow.unwrap_or(false);
+    let in_head = head?.is_some();
 
     // Which commits explain the file: the line's own, else the newest touching the file.
     let mut shas: Vec<String> = Vec::new();
@@ -337,10 +349,13 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
         None => {}
     }
     if (line.is_none() || uncommitted) && in_head {
-        shas.extend(git.file_log(&inner, true, RECENT)?.into_iter().map(|c| c.sha));
+        shas.extend(log?.into_iter().map(|c| c.sha));
     }
 
-    let snapshot = repo.snapshot()?;
+    crate::timing::stage("history: file log");
+    let kept = repo.snapshot_kept()?;
+    let snapshot: &Snapshot = &kept;
+    crate::timing::stage("history: snapshot");
     let index = repo.index()?;
     let conn = index.conn();
 
@@ -349,10 +364,11 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
         None => changes_with(conn, &root, one.dir(), &path)?,
         Some(_) => Vec::new(),
     };
-    let (mut lists, mut task_entries) = trailer_lists(&snapshot, named);
+    crate::timing::stage("history: commits, changes with");
+    let (mut lists, mut task_entries) = trailer_lists(snapshot, named);
 
     let mut problems = Vec::new();
-    let owner = arch_elements(&snapshot, &mut problems)
+    let owner = arch_elements(snapshot, &mut problems)
         .into_iter()
         .find(|e| e.owns(&path));
 
@@ -360,38 +376,39 @@ pub fn why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) ->
     if lists.tasks.is_empty() && lists.plans.is_empty() && lists.decisions.is_empty() {
         let via = if owner.is_some() { "component" } else { "path" };
         fallback = Some(via.to_string());
-        for entry in open_tasks(&snapshot, &path, owner.as_ref().map(|o| o.id.as_str())) {
-            lists.tasks.push(related(&snapshot, entry, via, 0));
+        for entry in open_tasks(snapshot, &path, owner.as_ref().map(|o| o.id.as_str())) {
+            lists.tasks.push(related(snapshot, entry, via, 0));
             task_entries.push(entry);
         }
     }
     for entry in task_entries {
-        enrich(&snapshot, entry, &mut lists);
+        enrich(snapshot, entry, &mut lists);
     }
 
     if let Some(o) = &owner {
-        if let Some(entry) = find(&snapshot, &o.id) {
+        if let Some(entry) = find(snapshot, &o.id) {
             for link in links_of(entry) {
-                if let Some(target) = target_of(&snapshot, link, is_decision) {
-                    lists.add_decision(related(&snapshot, target, "component", 0));
+                if let Some(target) = target_of(snapshot, link, is_decision) {
+                    lists.add_decision(related(snapshot, target, "component", 0));
                 }
             }
         }
         for entry in &snapshot.entries {
-            if is_doc_like(entry) && names(&snapshot, &components_of(entry), &o.id) {
-                lists.add_doc(related(&snapshot, entry, "component", 0));
+            if is_doc_like(entry) && names(snapshot, &components_of(entry), &o.id) {
+                lists.add_doc(related(snapshot, entry, "component", 0));
             }
         }
     }
     for id in linked_docs(&root, conn, &path)? {
-        if let Some(entry) = find(&snapshot, &id)
+        if let Some(entry) = find(snapshot, &id)
             && is_doc_like(entry)
             && owner.as_ref().is_none_or(|o| o.id != id)
         {
-            lists.add_doc(related(&snapshot, entry, "code link", 0));
+            lists.add_doc(related(snapshot, entry, "code link", 0));
         }
     }
 
+    crate::timing::stage("history: related items");
     let mut result = Why {
         path,
         line,

@@ -137,6 +137,7 @@ pub(crate) async fn search_items(
         milestone: p.milestone,
         limit: p.limit.unwrap_or(SEARCH_LIMIT),
         budget: p.budget,
+        snippet_chars: 0,
     };
     Ok(Json(run(&state, move |repo| search(&repo, &query)).await?))
 }
@@ -149,6 +150,7 @@ pub(crate) struct CodeParams {
     kind: Option<String>,
     exact: Option<bool>,
     docs: Option<bool>,
+    callers: Option<bool>,
     limit: Option<usize>,
     budget: Option<usize>,
 }
@@ -178,7 +180,7 @@ pub(crate) async fn code_op(
             depth: p.depth,
             kind: p.kind,
             docs: p.docs.unwrap_or(false),
-            callers: false,
+            callers: p.callers.unwrap_or(false),
             exact_only: p.exact.unwrap_or(false),
             limit: p.limit.unwrap_or(0),
             budget: p.budget,

@@ -44,6 +44,7 @@ impl Store {
         cmd.args(args)
             .current_dir(&self.0)
             .env_remove("STONE_ROOT")
+            .env("STONE_SERVE", "off")
             .env("STONE_MEMORY", self.0.join("mem-bank"));
         cmd
     }

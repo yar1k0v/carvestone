@@ -63,7 +63,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     name = "stone",
     version = concat!(env!("CARGO_PKG_VERSION"), env!("STONE_BUILD")),
     about = "Planning and knowledge store for humans and AI agents",
-    after_help = "For agents: context, brief, get, search and code to read; new, edit and link to write; remember and recall for memory; skills install for harness skills. The other commands are for people; `stone --help --all` lists every command."
+    after_help = "For agents: context, brief, get, find and code outline to read; new, edit and link to write; remember and recall for memory; skills install for harness skills. The other commands are for people; `stone --help --all` lists every command."
 )]
 struct Cli {
     /// Repository root (default: STONE_ROOT, else discovered from the current directory).
@@ -129,9 +129,15 @@ enum Command {
     },
     /// List items.
     List(ListArgs),
+    /// Find anything by a name or by words about a topic, in one answer. A name: its definition and
+    /// every call, reference, test, string, comment and doc line. Words that name no definition: the
+    /// closest code, each with its signature, what its doc comment says, what it extends, what
+    /// implements it and what uses it. Then the docs, tasks and decisions about the same words.
+    Find(FindArgs),
     /// Find sections by words: `<id>#<anchor>  L<lines>  <type>  <snippet>` per hit.
+    #[command(hide = true)]
     Search(SearchArgs),
-    /// Find a name in the code, or outline a file.
+    /// Outline a file, a folder or a type.
     Code {
         #[command(subcommand)]
         command: CodeCommand,
@@ -293,6 +299,9 @@ enum Command {
         /// Do not watch files for changes.
         #[arg(long)]
         no_watch: bool,
+        /// Started by a one-shot run for the runs after it: stops when idle.
+        #[arg(long, hide = true)]
+        background: bool,
     },
     /// Print the workflow guide for agents: overview (default), plan, do, finish, debug or design.
     Instructions {
@@ -666,6 +675,24 @@ struct ListArgs {
 }
 
 #[derive(Args)]
+struct FindArgs {
+    /// A name (`FleetSnapshot`, `fleet_snapshot`, a qualified name) or words about a topic.
+    #[arg(required = true)]
+    query: Vec<String>,
+    /// List the doc lines in the code repos too, not a count of the doc files.
+    #[arg(long)]
+    docs: bool,
+    /// Only the definitions of this kind (type, method, function, member, module, file, project).
+    #[arg(long)]
+    kind: Option<String>,
+    /// List what calls the callers: the functions 2 and 3 calls away from the definition.
+    #[arg(long)]
+    callers: bool,
+    #[command(flatten)]
+    opts: CodeOpts,
+}
+
+#[derive(Args)]
 struct SearchArgs {
     /// Words to find; several words must all match.
     #[arg(required = true)]
@@ -777,6 +804,7 @@ enum ArchCommand {
 enum CodeCommand {
     /// Every textual occurrence of a name or of words, labelled (definition, call, reference, test,
     /// string, comment, doc) and grouped. Text level: a call is a call of something with this name.
+    #[command(hide = true)]
     Find {
         /// A name (a whole word; `fleet_snapshot` is `FleetSnapshot`), a qualified name, or words.
         name: String,
@@ -874,6 +902,45 @@ impl CodeCommand {
     }
 }
 
+/// The answer of the running server that vouched for the index, which keeps the file list between
+/// calls; `None` when none vouched or it did not answer, and this run searches itself.
+fn served_find(repo: &Repo, q: &CodeQuery) -> Option<code::FindResult> {
+    // Only a vouched repo comes with a gate of its own.
+    repo.freshness()?;
+    let mut params = vec![("target", q.target.clone()), ("limit", q.limit.to_string())];
+    if let Some(kind) = &q.kind {
+        params.push(("kind", kind.clone()));
+    }
+    if let Some(budget) = q.budget {
+        params.push(("budget", budget.to_string()));
+    }
+    for (key, on) in [("docs", q.docs), ("callers", q.callers), ("exact", q.exact_only)] {
+        if on {
+            params.push((key, "true".to_string()));
+        }
+    }
+    let json = carvestone_engine::served::answer(&repo.store.layout.root, VERSION, "code/find", &params)?;
+    carvestone_engine::timing::stage("find: asked the server");
+    serde_json::from_str(&json).ok()
+}
+
+/// `stone history <file>` from the running server that vouched for the index, which keeps the
+/// repos and the items between calls; `None` when none vouched or it did not answer (a path it
+/// cannot explain is one such case), and this run answers itself.
+fn served_why(repo: &Repo, path: &str, line: Option<u32>, budget: Option<usize>) -> Option<why::Why> {
+    repo.freshness()?;
+    let mut params = vec![("path", path.to_string())];
+    if let Some(line) = line {
+        params.push(("line", line.to_string()));
+    }
+    if let Some(budget) = budget {
+        params.push(("budget", budget.to_string()));
+    }
+    let json = carvestone_engine::served::answer(&repo.store.layout.root, VERSION, "why", &params)?;
+    carvestone_engine::timing::stage("history: asked the server");
+    serde_json::from_str(&json).ok()
+}
+
 fn run_code(repo: &Repo, command: &CodeCommand, json: bool) -> anyhow::Result<String> {
     let q = command.query(json);
     let budget = command.budget();
@@ -884,6 +951,9 @@ fn run_code(repo: &Repo, command: &CodeCommand, json: bool) -> anyhow::Result<St
                 Some(gate) => gate.clone(),
                 None => Freshness::new(VOUCHED, false),
             };
+            if let Some(found) = served_find(repo, &q) {
+                return render_find(&found, json, budget);
+            }
             let repo = &repo.clone().with_freshness(gate);
             let found = code::find(repo, &q)?;
             // The hits are the files the answer read; the stale ones start a refresh of their repo.
@@ -1069,6 +1139,7 @@ fn main() -> ExitCode {
         let _ = cmd.print_help();
         return ExitCode::SUCCESS;
     }
+    carvestone_engine::timing::start();
     let cli = Cli::parse();
     match run(cli) {
         Ok(code) => code,
@@ -1104,18 +1175,94 @@ fn reads_only(command: &Command) -> bool {
             | Command::Brief { .. }
             | Command::List(_)
             | Command::Search(_)
+            | Command::Find(_)
+            | Command::History { .. }
             | Command::Code {
                 command: CodeCommand::Find { .. } | CodeCommand::Outline { .. }
             }
     )
 }
 
-/// `repo` with its refresh skipped when a running `stone serve` has just settled the index.
+/// This build, as `stone --version` names it.
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), env!("STONE_BUILD"));
+
+/// `repo` with its refresh skipped when a running `stone serve` has just settled the index. When
+/// no server runs, one is started in the background for the runs after this one; this run
+/// refreshes as it always did. `STONE_SERVE=off` asks no server and starts none.
 fn vouched(repo: Repo) -> Repo {
-    match carvestone_engine::served::vouched(&repo.store.layout.root) {
-        Some(history) => repo.with_freshness(Freshness::current(VOUCHED, history)),
-        None => repo,
+    use carvestone_engine::served::{Asked, ask};
+    let mode = std::env::var("STONE_SERVE").unwrap_or_default();
+    if mode == "off" {
+        return repo;
     }
+    match ask(&repo.store.layout.root, Some(VERSION)) {
+        Asked::Vouched(history) => repo.with_freshness(Freshness::current(VOUCHED, history)),
+        Asked::NoServer => {
+            // A debug build is rebuilt often, and a server running it would hold the file.
+            if mode == "auto" || !cfg!(debug_assertions) {
+                start_background(&repo.store.layout.root);
+            }
+            repo
+        }
+        Asked::Refused => repo,
+    }
+}
+
+/// Stops child processes from inheriting this run's input and output. Windows hands every
+/// inheritable handle to a child, whatever the child's own output is set to, so a server started
+/// here would hold the pipe a harness reads this run through, and the harness would wait for the
+/// server to end. Children that are given this run's output still get it: the standard library
+/// duplicates the handle for them.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn keep_output_here() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    let handles = [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ];
+    for handle in handles {
+        if handle.is_null() {
+            continue;
+        }
+        // SAFETY: `handle` is a standard handle this process holds open for its whole life, and the
+        // call only clears its inherit flag; it reads and writes no memory of ours.
+        unsafe {
+            SetHandleInformation(handle.cast(), HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+}
+
+/// Starts `stone serve --background` for the project in `root`, detached from this run: no window,
+/// no shared output, so whoever waits for this run does not wait for the server. Best effort.
+fn start_background(root: &std::path::Path) {
+    use std::process::{Command as Process, Stdio};
+    if !carvestone_engine::served::claim_start() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let mut server = Process::new(exe);
+    server
+        .args(["serve", "--background", "--port", "0", "--root"])
+        .arg(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: no console of its own and no Ctrl+C from ours.
+        server.creation_flags(0x0800_0000 | 0x0000_0200);
+        keep_output_here();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        server.process_group(0);
+    }
+    let _ = server.spawn();
 }
 
 /// `STONE_ROOT` when it is set and not empty. It names the store like `--root` does.
@@ -1212,8 +1359,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         print!("{}", render_init(&done, &block, &hook, cli.json)?);
         return Ok(ExitCode::SUCCESS);
     }
+    carvestone_engine::timing::stage("start");
     let repo = open_repo(root.as_deref(), &start)?;
+    carvestone_engine::timing::stage("open store");
     let repo = if reads_only(&cli.command) { vouched(repo) } else { repo };
+    carvestone_engine::timing::stage("ask server");
     // Reads still work on a newer store; writes and `check` fail with the same text.
     if let Err(err) = repo.store.check_format() {
         eprintln!("warning: {err}");
@@ -1230,6 +1380,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             allow_host,
             open,
             no_watch,
+            background,
         } => {
             let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
             let opts = ServeOpts {
@@ -1238,6 +1389,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 allow_host,
                 watch: !no_watch,
                 open,
+                background,
+                version: Some(VERSION.to_string()),
             };
             runtime.block_on(carvestone_server::serve(repo, opts))?;
         }
@@ -1335,6 +1488,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 limit: args.limit,
                 // Text output counts its own cost; only `--json` hands the budget on.
                 budget: if cli.json { args.budget } else { None },
+                snippet_chars: 0,
             };
             match search(&repo, &query) {
                 Ok(result) => {
@@ -1350,6 +1504,46 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     return Ok(ExitCode::from(2));
                 }
                 Err(err) => return Err(err.into()),
+            }
+        }
+        Command::Find(args) => {
+            let text = args.query.join(" ");
+            let command = CodeCommand::Find {
+                name: text.clone(),
+                docs: args.docs,
+                kind: args.kind,
+                callers: args.callers,
+                opts: args.opts,
+            };
+            let code = run_code(&repo, &command, cli.json)?;
+            let query = SearchQuery {
+                text,
+                limit: ITEM_HITS_READ,
+                snippet_chars: ITEM_SNIPPET_CHARS,
+                ..SearchQuery::default()
+            };
+            let mut items = match search(&repo, &query) {
+                Ok(result) => result,
+                // Only words the store search skips: the code answer stands alone.
+                Err(EngineError::EmptyQuery) => SearchResult {
+                    query: query.text.clone(),
+                    hits: Vec::new(),
+                    truncated: false,
+                    omitted: 0,
+                    left_out: None,
+                    uncounted: false,
+                },
+                Err(err) => return Err(err.into()),
+            };
+            items.hits.retain(|hit| hit.kind != "symbol");
+            items.hits.truncate(ITEM_HITS_SHOWN);
+            if cli.json {
+                let code: serde_json::Value = serde_json::from_str(&code)?;
+                let both = serde_json::json!({ "code": code, "items": items.hits });
+                println!("{}", serde_json::to_string_pretty(&both)?);
+            } else {
+                let titles = item_titles(&repo, &items)?;
+                print!("{code}{}", item_block(&items, &titles));
             }
         }
         Command::Code { command } => print!("{}", run_code(&repo, &command, cli.json)?),
@@ -1675,8 +1869,22 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let (path, line) = why::parse_target(&target);
             // A path is explained as code unless it names an item file.
             let file_like = target.contains('/') || target.contains('.');
-            if line.is_some() || (file_like && repo.snapshot()?.resolve(&target).is_err()) {
-                print!("{}", render_why(&why::why(&repo, &path, line, budget)?, cli.json)?);
+            // A file on disk outside `stone/` is code: no need to read every item to rule one out.
+            let on_disk = {
+                let given = std::path::Path::new(&path);
+                let file = if given.is_absolute() {
+                    given.to_path_buf()
+                } else {
+                    repo.store.layout.root.join(given)
+                };
+                file.is_file() && !file.starts_with(&repo.store.layout.data_dir)
+            };
+            if line.is_some() || (file_like && (on_disk || repo.snapshot()?.resolve(&target).is_err())) {
+                let found = match served_why(&repo, &path, line, budget) {
+                    Some(found) => found,
+                    None => why::why(&repo, &path, line, budget)?,
+                };
+                print!("{}", render_why(&found, cli.json)?);
             } else {
                 let opts = HistoryOpts {
                     limit: limit.unwrap_or(10),
@@ -2704,6 +2912,29 @@ fn item_titles(repo: &Repo, result: &SearchResult) -> anyhow::Result<HashMap<Str
 }
 
 /// Search text: the hits that fit `budget` (everything printed counts), `--json` aside.
+/// Store hits read for `stone find`, to leave `ITEM_HITS_SHOWN` once the symbols are taken out.
+const ITEM_HITS_READ: usize = 40;
+const ITEM_HITS_SHOWN: usize = 5;
+/// How much of a section `stone find` shows: enough to answer without opening it.
+const ITEM_SNIPPET_CHARS: usize = 320;
+
+/// The docs, tasks and decisions of `stone find`: where each section is, then its start.
+fn item_block(result: &SearchResult, titles: &HashMap<String, String>) -> String {
+    if result.hits.is_empty() {
+        return String::new();
+    }
+    let mut out = "\ndocs, tasks and decisions (stone get <id>#<section> prints one whole)\n".to_string();
+    for hit in &result.hits {
+        let anchor = hit.anchor.as_ref().map_or(String::new(), |a| format!("#{a}"));
+        let title = titles.get(&hit.id).map_or(String::new(), |t| format!("  {t}"));
+        out.push_str(&format!(
+            "\n  {}{anchor}  {}{title}  {}:{}-{}\n      {}\n",
+            hit.id, hit.kind, hit.path, hit.lines[0], hit.lines[1], hit.snippet
+        ));
+    }
+    out
+}
+
 fn render_search(
     result: &SearchResult,
     json: bool,
@@ -2973,8 +3204,12 @@ fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow
     }
     let note = result.note.as_deref();
     if result.hits.is_empty() && result.collapsed_docs.is_empty() {
-        let mut out = format!("no matches for \"{}\"\n", result.query);
-        out.push_str(&near_block(result, "closest names"));
+        let mut out = if result.topic.is_empty() {
+            format!("no matches for \"{}\"\n", result.query)
+        } else {
+            format!("\"{}\" names no definition\n", result.query)
+        };
+        out.push_str(&closest_block(result, "closest names", "the closest code"));
         out.push_str(&code_tail(None, note));
         return Ok(out);
     }
@@ -3007,6 +3242,11 @@ fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow
     };
     Ok(lean::fit(budget, result.hits.len(), |kept| {
         let mut out = head.clone();
+        out.push_str(&closest_block(
+            result,
+            "no definition has this name; closest names",
+            "no definition has this name; the closest code",
+        ));
         for (label, title) in [
             ("definition", "definitions"),
             ("call", "calls"),
@@ -3058,12 +3298,80 @@ fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow
         if let Some(caveat) = &result.caveat {
             out.push_str(&format!("\n{caveat}\n"));
         }
-        out.push_str(&near_block(result, "no definition has this name; closest names"));
         let dropped: Vec<String> = result.hits[kept..].iter().map(Occurrence::line).collect();
         let left = cli_left(result.left_out.as_ref(), "results", &dropped.join("\n"));
         out.push_str(&code_tail(left.as_ref(), note));
         out
     }))
+}
+
+/// What stands in for a definition that no name matched: the closest names with the code around
+/// them, or the names alone when the answer carries no more.
+fn closest_block(result: &FindResult, names: &str, code: &str) -> String {
+    if result.topic.is_empty() {
+        return near_block(result, names);
+    }
+    let place = |path: &str, line: u32| format!("{path}:{line}");
+    let mut out = format!("\n{code}\n");
+    for group in &result.topic {
+        let span = if group.lines[0] == group.lines[1] {
+            place(&group.path, group.lines[0])
+        } else {
+            format!("{}:{}-{}", group.path, group.lines[0], group.lines[1])
+        };
+        out.push_str(&format!("\n  {}  {}  {span}\n", group.symbol, group.kind));
+        if !group.signature.is_empty() {
+            out.push_str(&format!("      {}\n", group.signature));
+        }
+        if let Some(summary) = &group.summary {
+            out.push_str(&format!("      {summary}\n"));
+        }
+        let mut rows = |label: &str, lines: Vec<String>| {
+            for (i, line) in lines.iter().enumerate() {
+                let label = if i == 0 { label } else { "" };
+                out.push_str(&format!("      {label:<15} {line}\n"));
+            }
+        };
+        let refs = |list: &[carvestone_engine::code_topic::TopicRef]| -> Vec<String> {
+            list.iter()
+                .map(|r| format!("{}  {}", r.symbol, place(&r.path, r.line)))
+                .collect()
+        };
+        rows("also declared", refs(&group.also));
+        rows("extends", refs(&group.extends));
+        let abstract_type = ["interface ", "trait ", "abstract ", "protocol "]
+            .iter()
+            .any(|word| group.signature.contains(word));
+        rows(
+            if abstract_type { "implemented by" } else { "extended by" },
+            refs(&group.extended_by),
+        );
+        let mut used: Vec<String> = group
+            .used_by
+            .iter()
+            .map(|u| {
+                let lines: Vec<String> = u.lines.iter().map(u32::to_string).collect();
+                let members = if u.members.is_empty() {
+                    String::new()
+                } else {
+                    format!("  ({})", u.members.join(", "))
+                };
+                format!("{}  {}:{}{members}", u.symbol, u.path, lines.join(", "))
+            })
+            .collect();
+        let mut more = Vec::new();
+        if group.used_more > 0 {
+            more.push(format!("{} more", group.used_more));
+        }
+        if group.used_in_tests > 0 {
+            more.push(format!("{} in tests", group.used_in_tests));
+        }
+        if !more.is_empty() {
+            used.push(format!("+ {}", more.join(", ")));
+        }
+        rows("used by", used);
+    }
+    out
 }
 
 /// The names closest to a query that matched no definition, under `title`; empty when there are none.

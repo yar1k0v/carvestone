@@ -8,7 +8,7 @@
 //! With a budget of `b`, an answer that can be cut costs at most `max(b, tokens of
 //! the critical parts plus that last line)`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Tokens as `Hit::cost` counts them: chars / 4, rounded up.
 pub fn tokens(text: &str) -> usize {
@@ -53,7 +53,7 @@ impl Part {
 }
 
 /// How much one part lost.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LeftOut {
     pub name: String,
