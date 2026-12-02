@@ -36,6 +36,9 @@ case \"$version\" in \"stone 0.\"[0-6].*) exit 0 ;; esac\n\
 stone commit-msg --help >/dev/null 2>&1 || exit 0\n\
 exec stone commit-msg --check \"$1\"\n";
 
+/// The one line a commit-msg hook needs to call the check.
+const HOOK_LINE: &str = "exec stone commit-msg --check \"$1\"";
+
 pub fn init(dir: &Path, name: Option<&str>, hooks: bool) -> Result<u8> {
     let root = slashes(&std::path::absolute(dir).with_context(|| format!("{} is not a path", dir.display()))?);
     if !Path::new(&root).is_dir() {
@@ -334,15 +337,33 @@ fn write_hooks(root: &str, map: &Map) -> Result<Vec<String>> {
         } else {
             format!("{root}/{repo}")
         };
+        // Two lines: the git folder all work trees of the repository share, and where git looks for the hook.
         let asked = git(
             &dir,
-            &["rev-parse", "--path-format=absolute", "--git-path", "hooks/commit-msg"],
-        )?;
-        let Some(hook) = asked.map(|out| out.trim().to_string()).filter(|h| !h.is_empty()) else {
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+                "--git-path",
+                "hooks/commit-msg",
+            ],
+        )?
+        .unwrap_or_default();
+        let mut lines = asked.lines().map(str::trim).filter(|l| !l.is_empty());
+        let (Some(git_dir), Some(hook)) = (lines.next(), lines.next()) else {
             done.push(format!("{repo}: not a git repository; no hook written"));
             continue;
         };
-        let path = Path::new(&hook);
+        let path = Path::new(hook);
+        // core.hooksPath can name any folder: one that every repository of the machine shares, or one
+        // that is tracked in the repository. A hook written there is not this repository's alone.
+        if !within(path, Path::new(git_dir)) {
+            let folder = path.parent().map(slashes).unwrap_or_default();
+            done.push(format!(
+                "{repo}: no hook written. git is set (core.hooksPath) to take hooks from {folder}, which is outside {git_dir}; a hook there can run for other repositories too. To check commit messages there, add this line to the commit-msg hook in that folder yourself: {HOOK_LINE}"
+            ));
+            continue;
+        }
         if path.exists() || path.is_symlink() {
             done.push(format!("{repo}: has a commit-msg hook; left as it is ({hook})"));
             continue;
@@ -350,7 +371,16 @@ fn write_hooks(root: &str, map: &Map) -> Result<Vec<String>> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
         }
-        std::fs::write(path, HOOK).with_context(|| format!("cannot write {hook}"))?;
+        // Created only when it does not exist, in one step: a hook that appears in this moment is kept.
+        match std::fs::File::create_new(path) {
+            Ok(mut file) => std::io::Write::write_all(&mut file, HOOK.as_bytes()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                done.push(format!("{repo}: has a commit-msg hook; left as it is ({hook})"));
+                continue;
+            }
+            Err(e) => Err(e),
+        }
+        .with_context(|| format!("cannot write {hook}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -363,6 +393,15 @@ fn write_hooks(root: &str, map: &Map) -> Result<Vec<String>> {
         done.push("no hooks: the map names no repository".into());
     }
     Ok(done)
+}
+
+/// Whether path is inside dir. Both come from git in one form; Windows does not tell upper case from lower.
+fn within(path: &Path, dir: &Path) -> bool {
+    let form = |p: &Path| {
+        let p = slashes(p);
+        if cfg!(windows) { p.to_lowercase() } else { p }
+    };
+    Path::new(&form(path)).starts_with(form(dir))
 }
 
 fn or_none(names: &[String]) -> String {
