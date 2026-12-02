@@ -294,12 +294,9 @@ fn write_new(root: &str, rel: &str, content: &str) -> Result<()> {
 
 /// Writes a whole new vault. The files go to a folder beside it first, so a vault that exists is complete.
 fn write_vault(root: &str, vault: &str, files: &[(String, String)]) -> Result<()> {
-    let part = format!("{vault}.stone-init");
+    // The folder has a name of its own, so two inits at the same moment do not write into each other's.
+    let part = format!("{vault}.stone-init-{}", crate::lock::unique());
     let part_dir = format!("{root}/{part}");
-    if Path::new(&part_dir).exists() {
-        std::fs::remove_dir_all(&part_dir)
-            .with_context(|| format!("cannot remove {part_dir}, left by an init that did not finish"))?;
-    }
     for (path, content) in files {
         write_new(root, &format!("{part}/{path}"), content)?;
     }
