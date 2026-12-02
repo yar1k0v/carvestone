@@ -176,7 +176,15 @@ fn history(p: &Product, repo: &str, s: &mut Scan) -> Result<()> {
     let format = "--format=%x1e%H%x1f%ae%x1f%an%x1f%aI%x1f%s%x1f%b%x1d";
     let log = git(
         &dir,
-        &["log", "--no-merges", "--no-renames", "--name-status", format, "HEAD"],
+        &[
+            "log",
+            "-z",
+            "--no-merges",
+            "--no-renames",
+            "--name-status",
+            format,
+            "HEAD",
+        ],
     )?;
     if log.is_none() {
         s.warnings.push(format!("repository {repo}: no commits yet"));
@@ -191,14 +199,21 @@ fn history(p: &Product, repo: &str, s: &mut Scan) -> Result<()> {
             .filter(|e| !e.is_empty())
             .unwrap_or_else(|| "unknown".into());
         s.persons.entry(email.clone()).or_insert(name);
+        // With -z git writes each path as it is, never quoted or escaped: "status NUL path NUL", and one
+        // NUL and a line break between the message and the first status. --no-renames: one path per status.
         let mut changed = Vec::new();
-        for line in rest.trim().lines() {
-            let parts: Vec<&str> = line.split('\t').collect();
-            if parts.len() >= 2 {
-                let path = format!("{prefix}{}", parts[parts.len() - 1]);
-                changed.push(file_index(&mut s.files, &path, repo));
-                s.touches.push((sha.clone(), path, text::cut(parts[0], 1).to_string()));
+        let mut parts = rest.split('\0');
+        while let Some(status) = parts.next() {
+            let status = status.trim();
+            if status.is_empty() {
+                continue;
             }
+            let Some(path) = parts.next().filter(|path| !path.is_empty()) else {
+                break;
+            };
+            let path = format!("{prefix}{path}");
+            changed.push(file_index(&mut s.files, &path, repo));
+            s.touches.push((sha.clone(), path, text::cut(status, 1).to_string()));
         }
         if changed.len() > 1 && changed.len() <= 50 {
             let mut set: Vec<usize> = changed.iter().copied().collect::<HashSet<_>>().into_iter().collect();
@@ -225,8 +240,8 @@ fn history(p: &Product, repo: &str, s: &mut Scan) -> Result<()> {
             files: changed.len(),
         });
     }
-    let tracked = git(&dir, &["ls-files"])?.unwrap_or_default();
-    for path in tracked.lines().filter(|l| !l.is_empty()) {
+    let tracked = git(&dir, &["ls-files", "-z"])?.unwrap_or_default();
+    for path in tracked.split('\0').filter(|path| !path.is_empty()) {
         let i = file_index(&mut s.files, &format!("{prefix}{path}"), repo);
         s.files[i].exists = true;
     }
