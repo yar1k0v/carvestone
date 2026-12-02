@@ -1,0 +1,12 @@
+{
+ "title": "Carvestone knowledge",
+ "pages": [
+  "index",
+  "business",
+  "functional",
+  "architecture",
+  "delivery",
+  "operations",
+  "library"
+ ]
+}

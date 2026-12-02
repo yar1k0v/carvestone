@@ -1,0 +1,11 @@
+{
+ "title": "Library",
+ "description": "Documents not yet sorted, references, memory",
+ "root": true,
+ "icon": "Library",
+ "pages": [
+  "docs",
+  "memory",
+  "..."
+ ]
+}

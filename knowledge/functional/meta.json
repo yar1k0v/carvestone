@@ -1,0 +1,24 @@
+{
+ "title": "Functional",
+ "description": "What: one requirements document per feature",
+ "root": true,
+ "icon": "ListChecks",
+ "pages": [
+  "index",
+  "set-up-a-product",
+  "sync",
+  "task-context",
+  "find",
+  "link-health-check",
+  "memory",
+  "commit-message-rule",
+  "---Retired 2026-12-02---",
+  "feature-agent-surface",
+  "feature-architecture",
+  "feature-code-graph",
+  "feature-docs",
+  "feature-memory",
+  "feature-planner",
+  "..."
+ ]
+}

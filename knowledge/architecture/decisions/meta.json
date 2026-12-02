@@ -1,0 +1,33 @@
+{
+ "title": "Decisions",
+ "defaultOpen": false,
+ "pages": [
+  "ADR-27",
+  "ADR-26",
+  "ADR-25",
+  "ADR-24",
+  "ADR-23",
+  "ADR-22",
+  "ADR-21",
+  "ADR-20",
+  "ADR-19",
+  "ADR-18",
+  "ADR-17",
+  "ADR-16",
+  "ADR-15",
+  "ADR-14",
+  "ADR-13",
+  "ADR-12",
+  "ADR-11",
+  "ADR-10",
+  "ADR-9",
+  "ADR-8",
+  "ADR-7",
+  "ADR-6",
+  "ADR-5",
+  "ADR-4",
+  "ADR-3",
+  "ADR-2",
+  "ADR-1"
+ ]
+}

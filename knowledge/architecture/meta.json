@@ -1,0 +1,12 @@
+{
+ "title": "Architecture",
+ "description": "How: system, components, decisions",
+ "root": true,
+ "icon": "Boxes",
+ "pages": [
+  "index",
+  "components",
+  "decisions",
+  "..."
+ ]
+}

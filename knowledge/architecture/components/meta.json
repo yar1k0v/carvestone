@@ -1,0 +1,16 @@
+{
+ "title": "Components",
+ "defaultOpen": true,
+ "pages": [
+  "stone-crate",
+  "relate",
+  "vault",
+  "git-repositories",
+  "language-servers",
+  "fumadocs-site",
+  "tracker",
+  "---Retired 2026-12-02---",
+  "carvestone",
+  "..."
+ ]
+}

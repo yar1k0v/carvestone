@@ -1,0 +1,50 @@
+{
+ "product": "Carvestone",
+ "vault": "knowledge",
+ "repos": [
+  "."
+ ],
+ "doc_roots": [
+  "docs"
+ ],
+ "skip": [
+  "docs/agent-scratch"
+ ],
+ "task_key_prefixes": [
+  "CS"
+ ],
+ "tracker": {
+  "kind": "",
+  "site": "",
+  "projects": []
+ },
+ "labels": {
+  "delivery/tasks": "Task",
+  "delivery/plans": "Plan",
+  "delivery/milestones": "Milestone",
+  "delivery/releases": "Doc",
+  "architecture/components": "Arch",
+  "architecture/decisions": "Decision",
+  "architecture": "Doc",
+  "business": "Doc",
+  "functional": "Doc",
+  "operations": "Doc",
+  "library/memory": "Memory",
+  "library/references": "Ref",
+  "library": "Doc"
+ },
+ "relations": {
+  "links": "LINKS_TO",
+  "depends_on": "DEPENDS_ON",
+  "components": "ABOUT_COMPONENT",
+  "plan": "HAS_PLAN",
+  "milestone": "IN_MILESTONE",
+  "parent": "PART_OF",
+  "uses": "USES",
+  "about": "ABOUT",
+  "supersedes": "SUPERSEDES",
+  "realises": "REALISES",
+  "tasks": "LINKS_TO"
+ },
+ "memory_folder": "library/memory"
+}

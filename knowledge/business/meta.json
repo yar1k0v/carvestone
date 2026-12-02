@@ -1,0 +1,14 @@
+{
+ "title": "Business",
+ "description": "Why: product overview and business requirements",
+ "root": true,
+ "icon": "Briefcase",
+ "pages": [
+  "index",
+  "---Retired 2026-12-02---",
+  "product-overview",
+  "product-strategy",
+  "scope",
+  "..."
+ ]
+}

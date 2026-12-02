@@ -1,0 +1,12 @@
+{
+ "title": "Delivery",
+ "description": "Tasks, plans, milestones",
+ "root": true,
+ "icon": "Rocket",
+ "pages": [
+  "tasks",
+  "plans",
+  "milestones",
+  "..."
+ ]
+}
