@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 
 use crate::graph::{Graph, Row, s};
 use crate::product::Product;
-use crate::sync::fresh;
+use crate::sync::{self, fresh};
 use crate::text;
 
 fn block(
@@ -28,7 +28,7 @@ fn block(
 /// Everything one task needs: documents, components, folders, commits and, unless brief, its text.
 pub fn context(p: &Product, key: &str, brief: bool) -> Result<u8> {
     fresh(p)?;
-    let g = &mut Graph::open(&p.graph)?;
+    let g = &mut sync::open(p)?;
     let k = ("k", key);
     let task = g.query(
         "MATCH (t:Task {key:$k}) RETURN t.title AS title, t.status AS status, t.tracker AS tracker, t.url AS url, t.path AS path, t.priority AS priority, t.assignee AS assignee",
@@ -179,7 +179,7 @@ pub fn context(p: &Product, key: &str, brief: bool) -> Result<u8> {
 /// Searches documents by section, then tasks, decisions, plans and memories, then commit messages.
 pub fn find(p: &Product, words: &str) -> Result<u8> {
     fresh(p)?;
-    let g = &mut Graph::open(&p.graph)?;
+    let g = &mut sync::open(p)?;
     // The words are a query in the syntax of the full-text index, where quotes and brackets have a meaning.
     search(g, words).map_err(|e| {
         let reason = e.root_cause();
@@ -241,10 +241,8 @@ fn search(g: &mut Graph, words: &str) -> Result<u8> {
 /// Broken or missing links between tasks, documents and commits.
 pub fn check(p: &Product) -> Result<u8> {
     fresh(p)?;
-    let unreadable = || format!("cannot read {}; run stone sync to write it again", p.report.display());
-    let report: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&p.report).with_context(unreadable)?).with_context(unreadable)?;
-    let g = &mut Graph::open(&p.graph)?;
+    let (mut graph, report) = sync::open_with_report(p)?;
+    let g = &mut graph;
     say!("# Link health");
     let (total, named) = (
         report["commits_total"].as_i64().unwrap_or(0),

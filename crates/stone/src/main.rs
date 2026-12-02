@@ -20,6 +20,7 @@ mod commit_msg;
 mod convert;
 mod graph;
 mod init;
+mod lock;
 mod product;
 mod read;
 mod scan;
