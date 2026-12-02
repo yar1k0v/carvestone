@@ -11,7 +11,7 @@ use crate::scan::walk_md;
 use crate::text;
 
 /// Messages git or its tools write; they need no task key.
-const EXEMPT: [&str; 4] = ["Merge ", "Revert ", "fixup! ", "squash! "];
+const EXEMPT: [&str; 5] = ["Merge ", "Revert ", "fixup! ", "squash! ", "amend! "];
 
 /// 0 when the message passes, 1 with two lines on stderr when it names no task key.
 /// A product without a map, or whose map names no key prefix, has not adopted the rule: 0.
