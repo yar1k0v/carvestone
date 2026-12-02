@@ -15,23 +15,58 @@ The reasons and the plan are in [docs/vision.md](docs/vision.md).
 
 ## Install
 
-You need Rust 1.99 (`rust-toolchain.toml` pins it) and git. From a clone of this repo, one command builds `stone` and puts it in `~/.cargo/bin`:
+You need Rust 1.99 (`rust-toolchain.toml` pins it) and git. At run time stone needs only git on `PATH`. The graph database, [relate](https://relatedb.ai), is built into the binary.
+
+### Read this first when the machine has stone 0.6 or older
+
+Stone 0.7 is a different program under the same name. It has seven commands: `init`, `sync`, `context`, `find`, `check`, `remember` and `commit-msg`. These commands of the old stone are gone:
+
+- `recall`, `forget` and `remember --kind`;
+- `brief`, `get`, `list`, `history`, `arch`;
+- `code outline` and the search for code by name in `find`;
+- `new`, `edit`, `link`, `task`, `config`, `delete`;
+- `hook`, `skills`, `self`, `instructions`, `project`, `mcp`, `serve`.
+
+`context`, `find`, `check`, `init` and `remember` kept their names, but take other arguments and print other output.
+
+Replacing the installed 0.6 breaks every setup that still calls the old commands: agent rules (`AGENTS.md`, skills) that say `stone recall` or `stone brief`, and harness hooks that run `stone hook` or `stone code outline`. Move those first, or keep both versions:
+
+- The two versions live side by side when 0.7 is installed into another folder, for example `bash scripts/install.sh ~/.local/stone07`. Call it by its full path, or put that folder before the old one on `PATH` only in the shells and products that have moved to 0.7.
+- The install scripts refuse to overwrite a stone older than 0.7, also with `--force`. They do it only with `--replace-old` (`-ReplaceOld` in PowerShell), and print this warning.
+- `cargo install` asks nothing. See below.
+
+### With the install script
+
+It builds the release binary and copies it into a folder of your choice. The default is `~/.local/bin`.
+
+```bash
+bash scripts/install.sh [--force] [--replace-old] [DIR]
+```
+
+```powershell
+scripts/install.ps1 [-Dir <folder>] [-Force] [-ReplaceOld]
+```
+
+| The folder holds | The script |
+| --- | --- |
+| no `stone` | installs |
+| stone 0.7 or newer | installs only with `--force` |
+| a stone older than 0.7 | installs only with `--replace-old` |
+
+It ends with the version it installed, and says so when the folder is not on `PATH` or when another `stone` comes first on `PATH`.
+
+### With cargo
 
 ```bash
 cargo install --path crates/stone --locked
 ```
 
-Or build and copy the binary into a folder of your choice. The default is `~/.local/bin`. A `stone` that is already there is replaced only when you say so:
+This puts the binary in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin` on Windows; `$CARGO_HOME/bin` when `CARGO_HOME` is set), and replaces a stone that cargo installed there before. It does not look at other folders. When another `stone` is on `PATH`, for example the old one in `~/.local/bin`, the order of the folders in `PATH` decides which one runs: the first wins. Check it:
 
 ```bash
-bash scripts/install.sh [--force] [DIR]
+stone --version       # the stone that runs
+which -a stone        # every stone on PATH, first first; in PowerShell: Get-Command stone -All
 ```
-
-```powershell
-scripts/install.ps1 [-Dir <folder>] [-Force]
-```
-
-`stone --version` prints the version. At run time stone needs only git on `PATH`. The graph database, [relate](https://relatedb.ai), is built into the binary.
 
 ## Set up a product
 
@@ -42,19 +77,19 @@ stone init
 stone sync
 ```
 
-`init` writes only what is missing. It never changes a file that exists, so running it again is safe.
+`init` writes only what is missing. It never changes a file of yours that exists, so running it again is safe.
 
 | It writes | Holds |
 | --- | --- |
 | `.relate/map.json` | Where the vault and the repositories are, the task key prefixes, which vault folder gets which label |
 | `.relate/ontology.yaml` | The schema of the graph. `sync` stores it in the graph |
-| `.relate/.gitignore` | Keeps the derived files (`graph/`, `last-sync.json`) out of git |
+| `.relate/.gitignore` | Keeps the derived files out of git: the graph, the folders and the lock of a running sync, `last-sync.json`. The list an earlier stone 0.7 wrote is brought up to date; a list you changed is left as it is |
 | The vault, `knowledge/` | The folders of the standard layout (business, functional, architecture, delivery, operations, library), each with a `meta.json`, and `index.md` |
 
 It ends with the next step and a short block about stone to paste into the product's `AGENTS.md`.
 
 - `stone init --name <NAME>` sets the product's name. The default is the name in the old store's config, or the folder name.
-- `stone init --hooks` also writes a `commit-msg` hook into every repository of the map. A repository that has such a hook keeps it. The hook passes when `stone` is not on `PATH` or is older than 0.7.
+- `stone init --hooks` also writes a `commit-msg` hook into every repository of the map. A repository that has such a hook keeps it. The hook passes when `stone` is not on `PATH` or is older than 0.7. When git takes hooks from a folder outside the repository's own `.git` folder (`core.hooksPath`, often set for the whole machine), nothing is written there: such a hook can run for other repositories too. `init` says so and prints the line to add by hand.
 
 ### A product with an old `stone/` store
 
@@ -75,7 +110,8 @@ All of them are in `.relate/` of the product folder.
 | `map.json` | `stone init`, then you | See the keys below |
 | `ontology.yaml` | `stone init`, then you | The schema of the graph |
 | `graph/` | `stone sync` | The derived graph. It can be deleted at any time; `sync` builds it again |
-| `last-sync.json` | `stone sync` | The report of the last sync: counts, links that point nowhere, task keys in commits that have no task, warnings |
+| `last-sync.json` | `stone sync` | The report of the sync that built the graph in place: counts, links that point nowhere, task keys in commits that have no task, warnings |
+| `graph.lock`, `graph.build-*/`, `graph.old-*/` | `stone sync` | Only while a sync runs: its lock, the folder it builds in, the graph it replaced. What a stopped sync leaves is removed by the next one |
 
 `stone remember` also writes one note into the memory folder of the vault.
 
@@ -109,7 +145,9 @@ Run them in the product folder or below it. `--root <DIR>` names the product fol
 | `remember` | Saves a memory note in the vault | `stone remember "Sync skips empty notes" --about delivery/tasks/AC-110` |
 | `commit-msg` | Checks that a commit message names a task key | `stone commit-msg --check .git/COMMIT_EDITMSG` |
 
-`context`, `find` and `check` rebuild the graph first when the map, the vault or a repository changed since the last sync.
+`context`, `find` and `check` rebuild the graph first when the map, the schema, the vault or a repository changed since the last sync.
+
+Several stone commands can run on one product at the same time, for example from two agents. One sync runs at a time; a command that needs a new graph while another one builds it waits and reads that graph. On Windows a program that keeps the graph open for long, such as a relate server on `.relate/graph`, blocks the swap: `sync` then fails and says so, and `context`, `find` and `check` read the older graph with a warning.
 
 Exit codes: 0 done, 1 failed or not found, 2 wrong usage.
 
@@ -118,7 +156,7 @@ Exit codes: 0 done, 1 failed or not found, 2 wrong usage.
 `stone commit-msg --check <file>` is made for the git `commit-msg` hook. The message must name at least one task key whose prefix is in `task_key_prefixes` of the map, for example `AC-110`.
 
 - It passes with exit code 0 and prints nothing. It fails with exit code 1 and two lines: what is missing, and an example.
-- Merge commits, reverts, and `fixup!` and `squash!` messages pass without a key. Comment lines are not read.
+- Merge commits, reverts, and `fixup!`, `squash!` and `amend!` messages pass without a key. Comment lines are not read.
 - With no `.relate/map.json` at or above the current folder, or no prefix in it, every message passes.
 - A key that has no task note in the vault passes with a warning.
 
@@ -135,7 +173,7 @@ target/debug/stone --help
 
 The checks are `bash scripts/full-check.sh`: format, clippy with warnings as errors, and the build. There are no tests yet.
 
-`scripts/build.sh [patch|minor|major]` builds the release binary into `build/`; `scripts/install.sh` installs it (see Install). With an argument it first bumps the version in `Cargo.toml`. It never commits or tags.
+`scripts/build.sh [patch|minor|major]` builds the release binary into `build/`; `scripts/install.sh` builds and installs it (see Install). With an argument it first bumps the version in `Cargo.toml`. It never commits or tags.
 
 ## What is not there any more
 
