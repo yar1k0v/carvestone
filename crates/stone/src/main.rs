@@ -161,12 +161,6 @@ fn remember(p: &Product, body: &str, title: Option<&str>, about: &[String]) -> R
         .join("/");
     let dir = format!("{}/{folder}", p.root);
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {dir}"))?;
-    // A second memory with the same title on the same day gets its own note.
-    let stem = format!("{today}-{}", text::slug(title));
-    let name = (1..)
-        .map(|n| if n == 1 { stem.clone() } else { format!("{stem}-{n}") })
-        .find(|name| !std::path::Path::new(&format!("{dir}/{name}.md")).exists())
-        .unwrap_or(stem);
     let mut note = format!(
         "---\ntype: memory\ntitle: '{}'\ncreated: {today}\norigin: vault\n",
         title.replace('\'', "''").replace('\n', " ")
@@ -183,8 +177,20 @@ fn remember(p: &Product, body: &str, title: Option<&str>, about: &[String]) -> R
         }
     }
     note.push_str(&format!("---\n\n{body}\n"));
-    let path = format!("{folder}/{name}.md");
-    std::fs::write(format!("{}/{path}", p.root), note).with_context(|| format!("cannot write {path}"))?;
+    // A second memory with the same title on the same day gets its own note. The file is created only
+    // when it does not exist, in one step, so two calls at the same moment cannot write the same note.
+    let stem = format!("{today}-{}", text::slug(title));
+    let mut n = 1;
+    let (path, mut file) = loop {
+        let name = if n == 1 { stem.clone() } else { format!("{stem}-{n}") };
+        let path = format!("{folder}/{name}.md");
+        match std::fs::File::create_new(format!("{}/{path}", p.root)) {
+            Ok(file) => break (path, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e).with_context(|| format!("cannot write {path}")),
+        }
+    };
+    std::io::Write::write_all(&mut file, note.as_bytes()).with_context(|| format!("cannot write {path}"))?;
     say!("saved {path}");
     Ok(0)
 }
