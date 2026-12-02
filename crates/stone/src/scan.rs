@@ -76,37 +76,45 @@ pub struct Scan {
     pub dangling: Counter,
     pub unknown_keys: Counter,
     pub commits_naming_a_task: usize,
+    /// What the map names and the scan did not find: a missing folder, a folder that is no repository.
+    pub warnings: Vec<String>,
 }
 
-/// git in one repository; its output as text, empty when git fails.
-pub fn git(dir: &str, args: &[&str]) -> Result<String> {
+/// git in one repository. Ok(None): git ran and refused, as it does outside a repository or in one
+/// with no commits. An error: git could not be started at all.
+pub fn git(dir: &str, args: &[&str]) -> Result<Option<String>> {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
         .output()
-        .context("cannot run git")?;
-    Ok(text::normalise(&out.stdout))
+        .context("cannot run git; it must be installed and on PATH")?;
+    Ok(out.status.success().then(|| text::normalise(&out.stdout)))
 }
 
 /// Every markdown file under root/rel, files of a folder first, then its subfolders.
-pub fn walk_md(root: &str, rel: &str, visit: &mut dyn FnMut(&str, &std::fs::DirEntry)) {
+/// skip holds the paths of the map's "skip" list: such a folder is not entered, such a file is not visited.
+pub fn walk_md(root: &str, rel: &str, skip: &[String], visit: &mut dyn FnMut(&str, &std::fs::DirEntry)) {
     let Ok(entries) = std::fs::read_dir(format!("{root}/{rel}")) else {
         return;
     };
     let mut dirs = Vec::new();
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
+        let path = format!("{rel}/{name}");
+        if skip.contains(&path) {
+            continue;
+        }
         if e.file_type().is_ok_and(|t| t.is_dir()) {
             if !SKIP.contains(&name.as_str()) {
-                dirs.push(format!("{rel}/{name}"));
+                dirs.push(path);
             }
         } else if name.ends_with(".md") {
-            visit(&format!("{rel}/{name}"), &e);
+            visit(&path, &e);
         }
     }
     for d in dirs {
-        walk_md(root, &d, visit);
+        walk_md(root, &d, skip, visit);
     }
 }
 
@@ -152,12 +160,28 @@ pub fn scan(p: &Product) -> Result<Scan> {
 /// Commits on HEAD (no merges), the files each one changed, and the files that exist now.
 fn history(p: &Product, repo: &str, s: &mut Scan) -> Result<()> {
     let dir = p.repo_dir(repo);
+    if !std::path::Path::new(&dir).is_dir() {
+        s.warnings.push(format!(
+            "repository {repo}: the folder {dir} does not exist; see \"repos\" in .relate/map.json"
+        ));
+        return Ok(());
+    }
+    if git(&dir, &["rev-parse", "--git-dir"])?.is_none() {
+        s.warnings.push(format!(
+            "repository {repo}: {dir} is not a git repository; see \"repos\" in .relate/map.json"
+        ));
+        return Ok(());
+    }
     let prefix = if repo == "." { String::new() } else { format!("{repo}/") };
     let format = "--format=%x1e%H%x1f%ae%x1f%an%x1f%aI%x1f%s%x1f%b%x1d";
-    let out = git(
+    let log = git(
         &dir,
         &["log", "--no-merges", "--no-renames", "--name-status", format, "HEAD"],
     )?;
+    if log.is_none() {
+        s.warnings.push(format!("repository {repo}: no commits yet"));
+    }
+    let out = log.unwrap_or_default();
     for rec in out.split('\x1e').skip(1) {
         let (head, rest) = rec.split_once('\x1d').unwrap_or((rec, ""));
         let mut f = head.split('\x1f');
@@ -201,7 +225,8 @@ fn history(p: &Product, repo: &str, s: &mut Scan) -> Result<()> {
             files: changed.len(),
         });
     }
-    for path in git(&dir, &["ls-files"])?.lines().filter(|l| !l.is_empty()) {
+    let tracked = git(&dir, &["ls-files"])?.unwrap_or_default();
+    for path in tracked.lines().filter(|l| !l.is_empty()) {
         let i = file_index(&mut s.files, &format!("{prefix}{path}"), repo);
         s.files[i].exists = true;
     }
@@ -228,8 +253,20 @@ fn documents(p: &Product, s: &mut Scan) -> Result<Notes> {
     let mut labels: Vec<(&String, &String)> = p.map.labels.iter().collect();
     labels.sort_by_key(|(folder, _)| std::cmp::Reverse(folder.chars().count()));
     for root0 in p.doc_roots() {
+        if !std::path::Path::new(&format!("{}/{root0}", p.root)).is_dir() {
+            let (what, fix) = if root0 == vault {
+                (
+                    "the vault",
+                    "run stone init to make it, or correct \"vault\" in .relate/map.json",
+                )
+            } else {
+                ("the document root", "see \"doc_roots\" in .relate/map.json")
+            };
+            s.warnings.push(format!("{what} {root0} does not exist; {fix}"));
+            continue;
+        }
         let mut paths = Vec::new();
-        walk_md(&p.root, root0, &mut |path, _| paths.push(path.to_string()));
+        walk_md(&p.root, root0, &p.map.skip, &mut |path, _| paths.push(path.to_string()));
         for path in paths {
             let full = format!("{}/{path}", p.root);
             let text = text::normalise(&std::fs::read(&full).with_context(|| format!("cannot read {full}"))?);
@@ -457,16 +494,22 @@ pub fn most_common(counter: &Counter, n: usize) -> Vec<(&String, i64)> {
     all
 }
 
-/// A change stamp of the sources: the HEAD of every repository, and the number and newest time of the markdown files.
+/// A change stamp of the sources: the map, the HEAD of every repository, and the number and newest time of the markdown files.
 pub fn fingerprint(p: &Product) -> Result<String> {
     use sha1::{Digest, Sha1};
     let mut h = Sha1::new();
+    // The map decides what is read, so a changed map is a change of the sources too.
+    h.update(std::fs::read(format!("{}/.relate/map.json", p.root)).unwrap_or_default());
     for repo in &p.map.repos {
-        h.update(git(&p.repo_dir(repo), &["rev-parse", "HEAD"])?.as_bytes());
+        h.update(
+            git(&p.repo_dir(repo), &["rev-parse", "HEAD"])?
+                .unwrap_or_default()
+                .as_bytes(),
+        );
     }
     let (mut count, mut newest) = (0u64, 0f64);
     for root0 in p.doc_roots() {
-        walk_md(&p.root, root0, &mut |_, entry| {
+        walk_md(&p.root, root0, &p.map.skip, &mut |_, entry| {
             count += 1;
             let modified = entry
                 .metadata()

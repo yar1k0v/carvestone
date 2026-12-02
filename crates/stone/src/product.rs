@@ -35,6 +35,9 @@ pub struct Map {
     /// Folders outside the vault whose markdown files are documents too.
     #[serde(default)]
     pub doc_roots: Vec<String>,
+    /// Paths, relative to the root, that no scan of the vault or a document root enters or reads.
+    #[serde(default)]
+    pub skip: Vec<String>,
     #[serde(default)]
     pub task_key_prefixes: Vec<String>,
     #[serde(default)]
@@ -79,17 +82,10 @@ impl Product {
             }
         };
         let file = root.join(".relate/map.json");
-        let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {}", file.display()))?;
-        let map: Map = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .with_context(|| format!("{} is not a valid map", file.display()))?;
-        for name in map.labels.values().chain(map.relations.values()) {
-            if !is_name(name) {
-                bail!(
-                    "{}: {name:?} is not a plain name (letters, digits, underscore)",
-                    file.display()
-                );
-            }
+        if !file.is_file() {
+            bail!("{} has no .relate/map.json; run stone init there", root.display());
         }
+        let map = Map::read(&file)?;
         let graph = graph_dir(&root, graph)?;
         let report = graph.parent().unwrap_or(&root).join("last-sync.json");
         Ok(Self {
@@ -100,12 +96,15 @@ impl Product {
         })
     }
 
-    /// The vault and the document roots, in the order they are read.
+    /// The vault and the document roots, in the order they are read; a root named twice is read once.
     pub fn doc_roots(&self) -> Vec<&str> {
-        std::iter::once(self.map.vault.as_str())
-            .chain(self.map.doc_roots.iter().map(String::as_str))
-            .filter(|r| !r.is_empty())
-            .collect()
+        let mut roots: Vec<&str> = Vec::new();
+        for root in std::iter::once(&self.map.vault).chain(&self.map.doc_roots) {
+            if !root.is_empty() && !roots.contains(&root.as_str()) {
+                roots.push(root);
+            }
+        }
+        roots
     }
 
     /// The folder of a repository, for git -C.
@@ -119,6 +118,41 @@ impl Product {
 }
 
 impl Map {
+    /// Reads a map file. Its paths are brought to one form: forward slashes, no "./" in front, no slash at the end.
+    pub fn read(file: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
+        let mut map: Map = serde_json::from_str(text.trim_start_matches('\u{feff}')).with_context(|| {
+            format!(
+                "{} is not a valid map; fix it, or delete it and run stone init",
+                file.display()
+            )
+        })?;
+        for name in map.labels.values().chain(map.relations.values()) {
+            if !is_name(name) {
+                bail!(
+                    "{}: {name:?} is not a plain name (letters, digits, underscore)",
+                    file.display()
+                );
+            }
+        }
+        for path in [&mut map.vault, &mut map.jira_folder, &mut map.memory_folder] {
+            *path = clean(path);
+        }
+        for list in [&mut map.repos, &mut map.doc_roots, &mut map.skip] {
+            for path in list.iter_mut() {
+                *path = clean(path);
+            }
+        }
+        for repo in map.repos.iter_mut().filter(|r| r.is_empty()) {
+            *repo = ".".into();
+        }
+        map.labels = std::mem::take(&mut map.labels)
+            .into_iter()
+            .map(|(folder, label)| (clean(&folder), label))
+            .collect();
+        Ok(map)
+    }
+
     /// The task-key pattern, e.g. \b(?:AC|TMNTRNG)-\d+\b. None when the map names no prefix.
     pub fn key_pattern(&self) -> Option<Regex> {
         let prefixes: Vec<String> = self
@@ -139,6 +173,16 @@ pub fn graph_dir(root: &Path, graph: Option<&Path>) -> Result<PathBuf> {
         Some(g) => std::path::absolute(g)?,
         None => root.join(".relate").join("graph"),
     })
+}
+
+/// A path of the map in the form the scans compare: "./docs\\api/" gives docs/api. "." stays ".".
+fn clean(path: &str) -> String {
+    let path = path.trim().replace('\\', "/");
+    let path = path.trim_end_matches('/');
+    if path == "." {
+        return path.to_string();
+    }
+    path.trim_start_matches("./").trim_matches('/').to_string()
 }
 
 pub fn slashes(path: &Path) -> String {

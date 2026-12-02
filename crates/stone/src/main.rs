@@ -1,11 +1,12 @@
 //! stone: the coordination layer of a product. It stores no knowledge itself.
 //!
-//! Knowledge lives in a markdown vault, the git repositories and the tracker. stone keeps
-//! .relate/map.json, which says where each of them is, and builds one derived graph of their
-//! links in .relate/graph. The graph can be deleted at any time; sync builds it again.
+//! Knowledge lives in a markdown vault and the git repositories; tracker issues are notes of the
+//! vault that another tool writes. stone keeps .relate/map.json, which says where each of them is,
+//! and builds one derived graph of their links in .relate/graph. The graph can be deleted at any time; sync builds it again.
 //! A document never points at code: document, task, commit, files; or component, folder.
 
 mod commit_msg;
+mod convert;
 mod graph;
 mod init;
 mod product;
@@ -13,6 +14,7 @@ mod read;
 mod scan;
 mod sync;
 mod text;
+mod vault;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,7 +28,8 @@ use crate::product::Product;
 #[command(
     name = "stone",
     version,
-    about = "Links a product's documents, tasks, commits and folders in one graph"
+    about = "Links a product's documents, tasks, commits and folders in one graph",
+    after_help = "Start with: stone init (once per product), then stone sync.\nExit codes: 0 done, 1 failed or not found, 2 wrong usage."
 )]
 struct Cli {
     /// The product folder. Default: the first folder at or above this one that holds .relate/map.json
@@ -41,9 +44,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Write .relate/map.json for this folder, if it has none
-    Init,
-    /// Rebuild the graph from the vault, git and the tracker mirror
+    /// Set up a product: the map, the schema, the vault. Writes only what is missing; safe to run again
+    #[command(
+        long_about = "Sets up a product in the current folder (or --root). Writes only what is missing and never changes an existing file:\n\n  .relate/map.json       where the vault and the repositories are\n  .relate/ontology.yaml  the schema of the graph\n  .relate/.gitignore     keeps the derived graph out of git\n  the vault              an empty skeleton of the standard folders; when the product has an old\n                         stone/ store, its notes are converted into the vault (stone/ is only read)"
+    )]
+    Init {
+        /// The product's name, for the map and the titles of the vault. Default: the name in the old store's config, or the folder name
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// Also write a commit-msg hook into every repository of the map; a repository that has one is left alone
+        #[arg(long)]
+        hooks: bool,
+    },
+    /// Rebuild the graph from the vault and the git history, and print the report
+    #[command(
+        long_about = "Rebuilds the graph from the notes of the vault, the documents in the repositories and the git history, and prints the report (also kept in last-sync.json).\n\nstone does not call a tracker. Tracker issues are in the graph when another tool has written them into the vault as notes."
+    )]
     Sync,
     /// Everything one task needs: documents, components, folders, commits, its text
     Context {
@@ -55,6 +71,7 @@ enum Cmd {
     },
     /// Search documents, tasks, decisions, memories and commit messages
     Find {
+        /// The words to look for; all of them form one query
         #[arg(required = true)]
         words: Vec<String>,
     },
@@ -62,9 +79,10 @@ enum Cmd {
     Check,
     /// Save a memory note in the vault
     Remember {
+        /// The text of the memory
         #[arg(required = true)]
         text: Vec<String>,
-        /// Default: the first 70 characters of the text
+        /// The title of the note. Default: the first 70 characters of the text
         #[arg(long)]
         title: Option<String>,
         /// A note this memory is about, e.g. delivery/tasks/AC-110. Repeatable
@@ -90,51 +108,70 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<u8> {
-    if let Cmd::Init = cli.command {
-        return init::init(&cli.root.unwrap_or(std::env::current_dir()?));
-    }
-    if let Cmd::CommitMsg { check } = &cli.command {
-        return commit_msg::check(cli.root.as_deref(), check);
-    }
-    let p = Product::find(cli.root.as_deref(), cli.graph.as_deref())?;
-    match cli.command {
-        Cmd::Init | Cmd::CommitMsg { .. } => Ok(0),
+    let product = || Product::find(cli.root.as_deref(), cli.graph.as_deref());
+    match &cli.command {
+        Cmd::Init { name, hooks } => {
+            let dir = match &cli.root {
+                Some(dir) => dir.clone(),
+                None => std::env::current_dir().context("cannot tell the current folder; pass --root")?,
+            };
+            init::init(&dir, name.as_deref(), *hooks)
+        }
+        Cmd::CommitMsg { check } => commit_msg::check(cli.root.as_deref(), check),
         Cmd::Sync => {
-            println!("{}", text::json_text(&sync::sync(&p)?)?);
+            println!("{}", text::json_text(&sync::sync(&product()?)?)?);
             Ok(0)
         }
-        Cmd::Context { key, brief } => read::context(&p, &key, brief),
-        Cmd::Find { words } => read::find(&p, &words.join(" ")),
-        Cmd::Check => read::check(&p),
-        Cmd::Remember { text, title, about } => remember(&p, &text.join(" "), title, &about),
+        Cmd::Context { key, brief } => read::context(&product()?, key, *brief),
+        Cmd::Find { words } => read::find(&product()?, &words.join(" ")),
+        Cmd::Check => read::check(&product()?),
+        Cmd::Remember { text, title, about } => remember(&product()?, &text.join(" "), title.as_deref(), about),
     }
 }
 
 /// Writes a memory note into the vault. The next read command picks it up, because the vault changed.
-fn remember(p: &Product, body: &str, title: Option<String>, about: &[String]) -> Result<u8> {
+fn remember(p: &Product, body: &str, title: Option<&str>, about: &[String]) -> Result<u8> {
     let body = body.trim();
     if body.is_empty() {
-        bail!("nothing to remember");
+        bail!("nothing to remember: the text is empty");
     }
     if p.map.vault.is_empty() {
-        bail!("map.json names no vault to keep the memory in");
+        bail!(
+            "\"vault\" in .relate/map.json is empty, so there is no place for the memory; name the vault folder there"
+        );
     }
-    let title = title.unwrap_or_else(|| text::cut(body, 70).to_string());
+    let title = title.map_or_else(|| text::cut(body, 70), str::trim);
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let folder = format!("{}/{}", p.map.vault, p.map.memory_folder);
-    let path = format!("{folder}/{today}-{}.md", text::slug(&title));
+    let folder = [p.map.vault.as_str(), p.map.memory_folder.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
+    let dir = format!("{}/{folder}", p.root);
+    std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {dir}"))?;
+    // A second memory with the same title on the same day gets its own note.
+    let stem = format!("{today}-{}", text::slug(title));
+    let name = (1..)
+        .map(|n| if n == 1 { stem.clone() } else { format!("{stem}-{n}") })
+        .find(|name| !std::path::Path::new(&format!("{dir}/{name}.md")).exists())
+        .unwrap_or(stem);
     let mut note = format!(
         "---\ntype: memory\ntitle: '{}'\ncreated: {today}\norigin: vault\n",
-        title.replace('\'', "''")
+        title.replace('\'', "''").replace('\n', " ")
     );
     if !about.is_empty() {
         note.push_str("about:\n");
         for a in about {
-            note.push_str(&format!("  - \"[[{a}]]\"\n"));
+            let target = a
+                .trim()
+                .trim_start_matches("[[")
+                .trim_end_matches("]]")
+                .trim_end_matches(".md");
+            note.push_str(&format!("  - \"[[{target}]]\"\n"));
         }
     }
     note.push_str(&format!("---\n\n{body}\n"));
-    std::fs::create_dir_all(format!("{}/{folder}", p.root))?;
+    let path = format!("{folder}/{name}.md");
     std::fs::write(format!("{}/{path}", p.root), note).with_context(|| format!("cannot write {path}"))?;
     println!("saved {path}");
     Ok(0)

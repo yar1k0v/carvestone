@@ -1,0 +1,89 @@
+schema: https://neo4j.com/docs/ontology-graph-spec/1.1.0/schema.json
+id: stone-knowledge
+version: "1"
+description: The knowledge graph of one product, derived by stone sync from the vault (markdown notes), the git history of the repositories and the tracker issues kept as notes in the vault. A document never points at code. Reach code from a document through its tasks and their commits, or through an architecture component and the folder it covers.
+nodes:
+  File:
+    label: File
+    description: A file ever touched by a commit, or a markdown document on disk. path starts at the product folder, e.g. backend/src/main.rs or knowledge/business/product-overview.md. Vault notes carry the extra labels Item plus one of Doc, Task, Decision, Plan, Arch, Milestone, Memory, Ref. Markdown documents kept inside a repository carry RepoDoc.
+    properties:
+      path: {type: STRING, description: "the key"}
+      name: {type: STRING}
+      extension: {type: STRING}
+      repo: {type: STRING, description: "the repository, or the vault folder for vault notes"}
+      exists: {type: BOOLEAN, description: "false when the file was deleted"}
+      title: {type: STRING, description: "markdown only"}
+      content: {type: STRING, description: "text of markdown documents, up to 64 KB; code text is not stored"}
+  Item:
+    label: Item
+    description: A vault note (always also a File). item_id is its path inside the vault without .md, e.g. functional/feature-search, delivery/tasks/AC-110, architecture/components/backend/api, architecture/decisions/ADR-1.
+    properties:
+      item_id: {type: STRING}
+      title: {type: STRING}
+      status: {type: STRING}
+      created: {type: STRING, description: "date as text"}
+      kind: {type: STRING}
+      technology: {type: STRING, description: "architecture notes only"}
+  Task:
+    label: Task
+    description: A task (also Item and File). tracker is jira for the copies of tracker issues in the folder the map names as jira_folder, and local for the tasks written in the vault.
+    properties:
+      key: {type: STRING, description: "the name of the note, e.g. AC-110"}
+      tracker: {type: STRING, description: "jira or local"}
+      status: {type: STRING}
+      priority: {type: STRING}
+      assignee: {type: STRING}
+      url: {type: STRING, description: "link to the tracker issue, tracker copies only"}
+      updated: {type: STRING}
+  Folder:
+    label: Folder
+    description: A directory. depth 1 is a top folder of the product, such as a repository or the vault.
+    properties:
+      path: {type: STRING}
+      name: {type: STRING}
+      depth: {type: INTEGER}
+  Section:
+    label: Section
+    description: One heading and its text inside a document, architecture note, decision, plan, reference, memory or repository document. Search these to find what the documentation says.
+    properties:
+      id: {type: STRING, description: "file path, #, heading anchor"}
+      heading: {type: STRING}
+      level: {type: INTEGER}
+      text: {type: STRING}
+  Commit:
+    label: Commit
+    description: A non-merge commit on HEAD of one repository.
+    properties:
+      sha: {type: STRING}
+      repo: {type: STRING}
+      subject: {type: STRING}
+      body: {type: STRING}
+      authored_at: {type: ZONED DATETIME}
+      files_changed: {type: INTEGER}
+  Person:
+    label: Person
+    description: A commit author.
+    properties:
+      email: {type: STRING}
+      name: {type: STRING}
+relationships:
+  AUTHORED: {type: AUTHORED, description: "who wrote the commit", from: {node: Person}, to: {node: Commit}}
+  TOUCHED: {type: TOUCHED, description: "the commit changed the file; status is A, M or D", from: {node: Commit}, to: {node: File}}
+  CO_CHANGED: {type: CO_CHANGED, description: "changed in the same commit count times (commits of at most 50 files)", from: {node: File}, to: {node: File}}
+  CONTAINS: {type: CONTAINS, description: "folder holds a file or a folder", from: {node: Folder}, to: {node: File}}
+  HAS_SECTION: {type: HAS_SECTION, description: "a document and one of its headings", from: {node: File}, to: {node: Section}}
+  REFS: {type: REFS, description: "the commit message names the task key", from: {node: Commit}, to: {node: Task}}
+  COVERS: {type: COVERS, description: "the folders an architecture component owns", from: {node: Item}, to: {node: Folder}}
+  ENTRY: {type: ENTRY, description: "the entry file of a component", from: {node: Item}, to: {node: File}}
+  USES: {type: USES, description: "one component uses another", from: {node: Item}, to: {node: Item}}
+  PART_OF: {type: PART_OF, description: "a component inside a larger one, or a task inside its parent", from: {node: Item}, to: {node: Item}}
+  ABOUT_COMPONENT: {type: ABOUT_COMPONENT, description: "the component a task changes", from: {node: Task}, to: {node: Item}}
+  HAS_PLAN: {type: HAS_PLAN, description: "the plan a task belongs to", from: {node: Task}, to: {node: Item}}
+  IN_MILESTONE: {type: IN_MILESTONE, description: "in milestone", from: {node: Item}, to: {node: Item}}
+  DEPENDS_ON: {type: DEPENDS_ON, description: "must be done first", from: {node: Task}, to: {node: Task}}
+  TRACKED_AS: {type: TRACKED_AS, description: "a local task and the tracker issue it belongs to", from: {node: Task}, to: {node: Task}}
+  LINKS_TO: {type: LINKS_TO, description: "a link stated in front matter", from: {node: Item}, to: {node: Item}}
+  MENTIONS: {type: MENTIONS, description: "a [[link]] in the text, or a task key written in a document", from: {node: File}, to: {node: Item}}
+  ABOUT: {type: ABOUT, description: "what a memory is about", from: {node: Item}, to: {node: Item}}
+  SUPERSEDES: {type: SUPERSEDES, description: "replaces an older note", from: {node: Item}, to: {node: Item}}
+  REALISES: {type: REALISES, description: "the requirement or decision a note carries out", from: {node: Item}, to: {node: Item}}

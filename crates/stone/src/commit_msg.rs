@@ -31,11 +31,10 @@ pub fn check(root: Option<&Path>, file: &Path) -> Result<u8> {
         }
     };
     let map_file = root.join(".relate/map.json");
-    let Ok(json) = std::fs::read_to_string(&map_file) else {
+    if !map_file.is_file() {
         return Ok(0);
-    };
-    let map: Map = serde_json::from_str(json.trim_start_matches('\u{feff}'))
-        .with_context(|| format!("{} is not a valid map", map_file.display()))?;
+    }
+    let map = Map::read(&map_file)?;
     let Some(pattern) = map.key_pattern() else {
         return Ok(0);
     };
@@ -81,7 +80,7 @@ fn task_notes(root: &str, map: &Map) -> Option<Vec<String>> {
     }
     let mut notes = Vec::new();
     for folder in folders {
-        walk_md(root, &format!("{}/{folder}", map.vault), &mut |path, _| {
+        walk_md(root, &format!("{}/{folder}", map.vault), &map.skip, &mut |path, _| {
             let name = path.rsplit('/').next().unwrap_or("");
             notes.push(name.trim_end_matches(".md").to_string());
         });

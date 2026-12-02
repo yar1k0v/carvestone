@@ -1,4 +1,5 @@
-//! sync: rebuild the graph from the vault, git and the tracker mirror, then swap it in.
+//! sync: rebuild the graph from the vault and the git history, then swap it in.
+//! Tracker issues reach the graph as notes of the vault; another tool writes them there.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -39,7 +40,7 @@ pub fn sync(p: &Product) -> Result<serde_json::Value> {
     let old = beside(&p.graph, ".old");
     remove(&new)?;
     if let Some(parent) = p.graph.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
     }
     let mut graph = Graph::create(&new)?;
     load(&mut graph, &scan)?;
@@ -65,7 +66,8 @@ pub fn sync(p: &Product) -> Result<serde_json::Value> {
             )
         })?;
     }
-    std::fs::rename(&new, &p.graph)?;
+    std::fs::rename(&new, &p.graph)
+        .with_context(|| format!("cannot move {} to {}", new.display(), p.graph.display()))?;
     remove(&old)?;
 
     let report = report(
@@ -303,6 +305,7 @@ fn report(
         "dangling_links": scan.dangling.values().sum::<i64>(),
         "dangling_top": top(&scan.dangling),
         "task_keys_in_commits_without_a_task": top(&scan.unknown_keys),
+        "warnings": scan.warnings,
         "nodes": nodes,
         "relationships": relationships,
     })
