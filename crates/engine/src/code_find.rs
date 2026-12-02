@@ -215,6 +215,9 @@ fn is_zero_usize(n: &usize) -> bool {
 
 // ---------------------------------------------------------------- words
 
+/// Each file's path and bytes.
+pub(crate) type KeptTexts = std::sync::Arc<Vec<(String, Vec<u8>)>>;
+
 /// One piece of an identifier: `Fleet`, `Snapshot` in `FleetSnapshot`.
 pub(crate) struct Part {
     pub(crate) text: String,
@@ -450,7 +453,7 @@ fn skipped_path(path: &str) -> bool {
 }
 
 /// Whether `text` holds the lower-case ASCII `word`, letter case ignored.
-fn holds_ignoring_case(text: &[u8], word: &[u8]) -> bool {
+pub(crate) fn holds_ignoring_case(text: &[u8], word: &[u8]) -> bool {
     let Some((first, rest)) = word.split_first() else {
         return true;
     };
@@ -1001,6 +1004,37 @@ fn indirect_callers(conn: &Connection, defs: &[Definition], exact_only: bool) ->
 
 // ---------------------------------------------------------------- the answer
 
+/// The files a search reads, sorted. A server keeps the list between calls.
+fn listed_paths(repo: &Repo) -> Result<std::sync::Arc<Vec<String>>, EngineError> {
+    let list = || -> Result<Vec<String>, EngineError> {
+        let mut paths = list_files(repo, true).paths;
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    };
+    match repo.freshness() {
+        Some(gate) => gate.kept("files", list),
+        None => Ok(std::sync::Arc::new(list()?)),
+    }
+}
+
+/// The text of every listed file, which a server that watches the files keeps between calls;
+/// `None` for a run that reads only the files it needs.
+pub(crate) fn kept_texts(repo: &Repo) -> Result<Option<KeptTexts>, EngineError> {
+    let Some(gate) = repo.freshness().filter(|gate| gate.is_watched()) else {
+        return Ok(None);
+    };
+    let paths = listed_paths(repo)?;
+    let root = repo.store.layout.root.clone();
+    let texts = gate.kept("texts", || -> Result<Vec<(String, Vec<u8>)>, EngineError> {
+        Ok(paths
+            .par_iter()
+            .filter_map(|path| Some((path.clone(), read_text(&root, path)?)))
+            .collect())
+    })?;
+    Ok(Some(texts))
+}
+
 /// Lines `first..=last` of a file, each led by its number; `None` when the file cannot be read.
 pub(crate) fn source_lines(root: &Path, path: &str, first: u32, last: u32) -> Option<String> {
     let bytes = read_text(root, path)?;
@@ -1038,31 +1072,13 @@ pub(crate) fn find(
     // A kind asks for symbols only.
     if kind.is_none() {
         let root = repo.store.layout.root.clone();
-        let list = || -> Result<Vec<String>, EngineError> {
-            let mut paths = list_files(repo, true).paths;
-            paths.sort();
-            paths.dedup();
-            Ok(paths)
-        };
-        let paths = match repo.freshness() {
-            Some(gate) => gate.kept("files", list)?,
-            None => std::sync::Arc::new(list()?),
-        };
+        let paths = listed_paths(repo)?;
         crate::timing::stage("find: list files");
-        let scanned: Vec<RawFile> = match repo.freshness().filter(|gate| gate.is_watched()) {
-            // A server keeps the texts between calls: a search then reads memory, not every file.
-            Some(gate) => {
-                let texts = gate.kept("texts", || -> Result<Vec<(String, Vec<u8>)>, EngineError> {
-                    Ok(paths
-                        .par_iter()
-                        .filter_map(|path| Some((path.clone(), read_text(&root, path)?)))
-                        .collect())
-                })?;
-                texts
-                    .par_iter()
-                    .filter_map(|(path, bytes)| scan_text(path, bytes, &words))
-                    .collect()
-            }
+        let scanned: Vec<RawFile> = match kept_texts(repo)? {
+            Some(texts) => texts
+                .par_iter()
+                .filter_map(|(path, bytes)| scan_text(path, bytes, &words))
+                .collect(),
             None => paths
                 .par_iter()
                 .filter_map(|path| scan_file(&root, path, &words))

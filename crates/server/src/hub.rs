@@ -269,6 +269,7 @@ async fn served_op(
     let api = match op.as_str() {
         "code/find" => "/api/code/find",
         "why" => "/api/why",
+        "search" => "/api/search",
         _ => return ApiError::not_found(format!("no answer is served for {op}")).into_response(),
     };
     let router = match hub.0.asked(&query, true) {

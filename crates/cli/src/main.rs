@@ -692,6 +692,7 @@ struct ListArgs {
 #[derive(Args)]
 struct FindArgs {
     /// A name (`FleetSnapshot`, `fleet_snapshot`, a qualified name) or words about a topic.
+    /// Several queries in one call are written with `;` between them: "order consumer; billing client".
     #[arg(required = true)]
     query: Vec<String>,
     /// List the doc lines in the code repos too, not a count of the doc files.
@@ -703,11 +704,12 @@ struct FindArgs {
     /// List what calls the callers: the functions 2 and 3 calls away from the definition.
     #[arg(long)]
     callers: bool,
-    /// Add the source of short definitions, each line with its number.
-    #[arg(long)]
-    body: bool,
-    /// Another wording or name to look up in the same call; repeat for more. Each is answered
-    /// in turn, so a reworded question costs no second call.
+    /// Print the source of the places found, each line with its number: definitions up to 120
+    /// lines and the closest code up to 50 lines each, so the next step needs no read.
+    #[arg(long, alias = "body")]
+    read: bool,
+    /// More queries for the same call; repeat for more. The same as writing them in the first
+    /// argument with `;` between them.
     #[arg(long = "or", value_name = "WORDS")]
     or: Vec<String>,
     #[command(flatten)]
@@ -842,9 +844,9 @@ enum CodeCommand {
         /// definition, not a count of them.
         #[arg(long)]
         callers: bool,
-        /// Add the source of short definitions, each line with its number.
-        #[arg(long)]
-        body: bool,
+        /// Print the source of the places found, each line with its number.
+        #[arg(long, alias = "body")]
+        read: bool,
         #[command(flatten)]
         opts: CodeOpts,
     },
@@ -912,7 +914,7 @@ impl CodeCommand {
             kind,
             docs: matches!(self, CodeCommand::Find { docs: true, .. }),
             callers: matches!(self, CodeCommand::Find { callers: true, .. }),
-            body: matches!(self, CodeCommand::Find { body: true, .. }),
+            body: matches!(self, CodeCommand::Find { read: true, .. }),
             exact_only: opts.exact,
             limit: opts.limit,
             budget: if json { opts.budget } else { None },
@@ -952,6 +954,20 @@ fn served_find(repo: &Repo, q: &CodeQuery) -> Option<code::FindResult> {
     }
     let json = carvestone_engine::served::answer(&repo.store.layout.root, VERSION, "code/find", &params)?;
     carvestone_engine::timing::stage("find: asked the server");
+    serde_json::from_str(&json).ok()
+}
+
+/// The store hits of `stone find` from the running server that vouched for the index; `None`
+/// when none vouched or it did not answer, and this run searches itself.
+fn served_search(repo: &Repo, q: &SearchQuery) -> Option<SearchResult> {
+    repo.freshness()?;
+    let params = vec![
+        ("q", q.text.clone()),
+        ("limit", q.limit.to_string()),
+        ("snippet", q.snippet_chars.to_string()),
+    ];
+    let json = carvestone_engine::served::answer(&repo.store.layout.root, VERSION, "search", &params)?;
+    carvestone_engine::timing::stage("find: store hits from the server");
     serde_json::from_str(&json).ok()
 }
 
@@ -1538,27 +1554,45 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
         Command::Find(args) => {
-            let mut queries = vec![args.query.join(" ")];
-            queries.extend(args.or.iter().cloned());
+            let mut queries: Vec<String> = args
+                .query
+                .join(" ")
+                .split(';')
+                .chain(args.or.iter().flat_map(|more| more.split(';')))
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty())
+                .collect();
+            queries.dedup();
             let many = queries.len() > 1;
-            let mut answers = Vec::new();
-            for text in queries {
+            let served = repo.freshness().is_some();
+            let repo = if served {
+                repo
+            } else {
+                repo.with_freshness(Freshness::new(VOUCHED, false))
+            };
+            let json = cli.json;
+            let answer = |text: &str| -> anyhow::Result<(String, SearchResult)> {
                 let command = CodeCommand::Find {
-                    name: text.clone(),
+                    name: text.to_string(),
                     docs: args.docs,
                     kind: args.kind.clone(),
                     callers: args.callers,
-                    body: args.body,
+                    read: args.read,
                     opts: args.opts.clone(),
                 };
-                let code = run_code(&repo, &command, cli.json)?;
+                let code = run_code(&repo, &command, json)?;
                 let query = SearchQuery {
-                    text: text.clone(),
+                    text: text.to_string(),
                     limit: ITEM_HITS_READ,
                     snippet_chars: ITEM_SNIPPET_CHARS,
                     ..SearchQuery::default()
                 };
-                let mut items = match search(&repo, &query) {
+                let found = match served.then(|| served_search(&repo, &query)).flatten() {
+                    Some(result) => Ok(result),
+                    None => search(&repo, &query),
+                };
+                carvestone_engine::timing::stage("find: store hits");
+                let mut items = match found {
                     Ok(result) => result,
                     Err(EngineError::EmptyQuery) => SearchResult {
                         query: query.text.clone(),
@@ -1572,7 +1606,19 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 };
                 items.hits.retain(|hit| hit.kind != "symbol");
                 items.hits.truncate(ITEM_HITS_SHOWN);
-                if cli.json {
+                Ok((code, items))
+            };
+            let results: Vec<anyhow::Result<(String, SearchResult)>> = std::thread::scope(|scope| {
+                let running: Vec<_> = queries.iter().map(|text| scope.spawn(|| answer(text))).collect();
+                running
+                    .into_iter()
+                    .map(|one| one.join().unwrap_or_else(|_| Err(anyhow::anyhow!("a query stopped"))))
+                    .collect()
+            });
+            let mut answers = Vec::new();
+            for (text, result) in queries.iter().zip(results) {
+                let (code, items) = result?;
+                if json {
                     let code: serde_json::Value = serde_json::from_str(&code)?;
                     let ranges = find_ranges(&code);
                     answers.push(
@@ -1589,7 +1635,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     }
                 }
             }
-            if cli.json {
+            if json {
                 let out = if many {
                     serde_json::Value::Array(answers)
                 } else {
@@ -2984,20 +3030,37 @@ fn item_titles(repo: &Repo, result: &SearchResult) -> anyhow::Result<HashMap<Str
 /// The line ranges a `stone find` answer names, for a script that reads them next: every definition,
 /// then the closest code.
 fn find_ranges(code: &serde_json::Value) -> Vec<serde_json::Value> {
+    const CONFIG: [&str; 8] = [
+        ".yaml",
+        ".yml",
+        ".json",
+        ".env",
+        ".toml",
+        ".properties",
+        ".config",
+        ".ini",
+    ];
     let mut out = Vec::new();
-    for hit in code["hits"].as_array().into_iter().flatten() {
-        if hit["label"] == "definition" {
-            out.push(serde_json::json!({
-                "path": hit["path"], "lines": hit["lines"], "symbol": hit["symbol"], "kind": hit["kind"],
-                "from": "definition"
-            }));
-        }
+    let hits = || code["hits"].as_array().into_iter().flatten();
+    let place = |hit: &serde_json::Value, from: &str| {
+        serde_json::json!({
+            "path": hit["path"], "lines": hit["lines"], "symbol": hit["symbol"], "kind": hit["kind"], "from": from
+        })
+    };
+    for hit in hits().filter(|hit| hit["label"] == "definition") {
+        out.push(place(hit, "definition"));
     }
     for group in code["topic"].as_array().into_iter().flatten() {
-        out.push(serde_json::json!({
-            "path": group["path"], "lines": group["lines"], "symbol": group["symbol"], "kind": group["kind"],
-            "from": "closest"
-        }));
+        out.push(place(group, "closest"));
+    }
+    for hit in hits() {
+        let label = hit["label"].as_str().unwrap_or_default();
+        let path = hit["path"].as_str().unwrap_or_default().to_lowercase();
+        if label == "call" || label == "reference" {
+            out.push(place(hit, label));
+        } else if label == "string" && CONFIG.iter().any(|ending| path.ends_with(ending)) {
+            out.push(place(hit, "config"));
+        }
     }
     out
 }
@@ -3408,11 +3471,19 @@ fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow
     };
     Ok(lean::fit(budget, result.hits.len(), |kept| {
         let mut out = head.clone();
-        out.push_str(&closest_block(
+        let used = result
+            .counts
+            .rows()
+            .iter()
+            .any(|(one, _, n)| *n > 0 && matches!(*one, "call" | "reference"));
+        let closest = closest_block(
             result,
             "no definition has this name; closest names",
             "no definition has this name; the closest code",
-        ));
+        );
+        if !used {
+            out.push_str(&closest);
+        }
         for (label, title) in [
             ("definition", "definitions"),
             ("call", "calls"),
@@ -3463,6 +3534,9 @@ fn render_find(result: &FindResult, json: bool, budget: Option<usize>) -> anyhow
         }
         if let Some(caveat) = &result.caveat {
             out.push_str(&format!("\n{caveat}\n"));
+        }
+        if used {
+            out.push_str(&closest);
         }
         let dropped: Vec<String> = result.hits[kept..].iter().map(Occurrence::line).collect();
         let left = cli_left(result.left_out.as_ref(), "results", &dropped.join("\n"));

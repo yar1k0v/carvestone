@@ -19,7 +19,7 @@ use std::collections::HashSet;
 
 use carvestone_core::IdScheme;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::refresh::{BATCH_FILES, refresh_in};
 use crate::repo::{EngineError, Repo};
@@ -82,7 +82,7 @@ pub struct SearchQuery {
     pub snippet_chars: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Hit {
     pub id: String,
@@ -120,7 +120,7 @@ impl Hit {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SearchResult {
     pub query: String,
@@ -128,7 +128,7 @@ pub struct SearchResult {
     /// The limit or the budget cut hits off.
     pub truncated: bool,
     /// How many hits the limit or the budget left out.
-    #[serde(skip_serializing_if = "crate::code::is_zero")]
+    #[serde(default, skip_serializing_if = "crate::code::is_zero")]
     #[cfg_attr(feature = "ts", ts(as = "Option<usize>", optional))]
     pub omitted: usize,
     /// The size of the hits the limit or the budget left out.
@@ -136,7 +136,7 @@ pub struct SearchResult {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub left_out: Option<tiers::LeftOut>,
     /// The index returned its full candidate cap, so more hits may exist that were never read.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub uncounted: bool,
 }

@@ -14,50 +14,24 @@ metadata:
 Work through the steps in order and keep a checklist of them. A step that cannot be done is reported, not skipped.
 
 1. **Split the question into parts, before any call.** Write the parts down. The usual ones: the entry point, the core logic, where state is kept and changed, the config, the wiring or registration, and the callers or consumers. Done when each part of the question is on the list.
-2. **Give each part a query.** A known name: the name. A behaviour: the nouns the code would use ("trip closure job", not "where is a trip closed"), plus one second wording. A config value: both spellings, `"Section:Key"` and `Section__Key`. "Who starts or wires X": the name with `--callers`. Done when every part has its query.
-3. **Send all of them in one call.** `{stone} find <first query> --or "<second>" --or "<third>" ...`; each `--or` is answered in turn in the same output. Done when one call has gone out with every query.
-4. **Read every range in one step.** Each definition and each entry under "the closest code" has `path:first-last`. Read those ranges, and only those, all at once: several reads in one step, never one read per turn. A type too long to read lists what it declares with line ranges under "declares": read the members you need. For a file the answer names without ranges, run `{stone} code outline <file>` in this same step. Done when every part has been read from a range stone gave.
+2. **Give each part a query.** A known name: the name. A behaviour: the nouns the code would use ("trip closure job", not "where is a trip closed"), plus one second wording. A config value: both spellings, `Section:Key` and `Section__Key`. A framework call that wires something (`UseAuthentication`): its name; its calls are the answer. Done when every part has its query.
+3. **Send all of them in one call, and ask for the source.** One quoted argument with `;` between the queries: `{stone} find "<first>; <second>; <third>" --read`. The answer gives, for each query, the places (file, first and last line, what uses them) and, with `--read`, the numbered source of every place short enough to print. Add `--callers` when the question is about who starts or wires something; it applies to every query. Done when one call has gone out with every query.
+4. **Read what is left in one step.** Only places too long to print are left: a long type lists what it declares with line ranges under "declares". Read the ranges you still need, all at once: several reads in one step, never one read per turn. For a file named without ranges, `{stone} code outline <file>` in this same step. Done when every part has been read from a range stone gave.
 5. **One follow-up round at most, also grouped.** If a part is still missing, repeat steps 2 to 4 once with the names the first answer showed. Done when the answer is complete, or two rounds found nothing and that is reported.
 
 ## Example
 
-Question: "how does a new order reach the billing service?". Parts and queries: who produces it (`order created event`, second wording `publish order`), the topic name in config (`"Orders:Topic"` and `Orders__Topic`), the consumer (`order consumer`), the filter (`billable order filter`), the outgoing call (`billing client` with `--callers`).
+Question: "how does a new order reach the billing service?". Parts and queries: who produces it (`order created event`, second wording `publish order`), the topic name in config (`Orders:Topic` and `Orders__Topic`), the consumer (`order consumer`), the filter (`billable order filter`), the outgoing call (`billing client`).
 
 One call:
 
-`{stone} find order created event --or "publish order" --or "Orders:Topic" --or Orders__Topic --or "order consumer" --or "billable order filter" --or "billing client" --callers`
+`{stone} find "order created event; publish order; Orders:Topic; Orders__Topic; order consumer; billable order filter; billing client" --callers --read`
 
-One read step: the six or seven ranges the answer named, read together, plus an outline of the config file. Two steps for a question that crosses services.
+It returns the seven answers with the source of the short functions. One more step reads the two long ranges it named. Two steps for a question that crosses services.
 
 ## Scripts
 
-A harness that runs a script per step can do steps 3 and 4 in one script. With `--json` each query answers with `query`, `code`, `items` and `ranges`; `ranges` is the list to read: `path`, `lines` (first and last), `symbol`, `kind`, and `from` (`definition` or `closest`). Several queries print an array, one object per query.
-
-JavaScript, for a harness with a shell call and a file reader (the names of those two calls are the harness's own):
-
-```js
-const out = JSON.parse(await shell('{stone} find "order consumer" --or "billing client" --callers --json'));
-const answers = Array.isArray(out) ? out : [out];
-const read = [];
-for (const answer of answers) {
-  for (const range of answer.ranges) {
-    const [first, last] = range.lines;
-    if (last - first > 80) continue; // long: take its members from "declares" or an outline
-    read.push(range.path + ':' + first + '-' + last + '\n' + await readLines(range.path, first, last));
-  }
-}
-return { answers, read };
-```
-
-Shell, for a harness with bash only:
-
-```bash
-{stone} find "order consumer" --or "billing client" --callers > find.txt; cat find.txt
-grep -oE '[A-Za-z0-9_./-]+:[0-9]+-[0-9]+' find.txt | sort -u | while IFS=: read -r path range; do
-  first=${range%-*}; last=${range#*-}
-  [ $((last - first)) -le 80 ] && { echo "== $path:$range"; sed -n "${first},${last}p" "$path"; }
-done
-```
+A script can use `--json` in place of `--read`: each query answers with `query`, `code`, `items` and `ranges`. `ranges` is every place to read: `path`, `lines` (first and last), `symbol`, `kind`, and `from` (`definition`, `closest`, `call`, `reference` or `config`). Several queries print an array, one object per query. Find, parse and read in one script, not in three turns.
 
 ## Stop and ask
 
@@ -66,9 +40,9 @@ done
 
 ## Gotchas
 
-- One find per turn is the costly habit: a question with five parts then takes five turns. Group them with `--or`.
+- One find per turn is the costly habit: a question with five parts then takes five turns. Put them in one argument with `;` between them.
 - Do not reword one topic turn after turn. Send two wordings at once, then switch to a name the answer showed.
-- Do not guess the spellings of a config key one at a time: send `"Section:Key"` and `Section__Key` together.
+- Do not guess the spellings of a config key one at a time: send `Section:Key` and `Section__Key` in the same call.
 - A read of lines 1 to 180 of a 177-line file is a whole-file read. Read the ranges stone named, or `{stone} code outline <file>` to pick them.
 - "call" means something with this name is called here: the read of the range confirms it.
 - Use grep only for text stone does not index, such as log messages and values inside config files, and say that you did.

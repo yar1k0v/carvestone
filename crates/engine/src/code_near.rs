@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use rayon::prelude::*;
 
-use crate::code_find::{line_parts, read_text, short_qname};
+use crate::code_find::{KeptTexts, holds_ignoring_case, kept_texts, line_parts, read_text, short_qname};
 use crate::code_rank::is_test_path;
 use crate::repo::{EngineError, Repo};
 
@@ -177,7 +177,20 @@ fn word_matches(words: &[String], parts: &[String], cache: &mut HashMap<String, 
 
 /// For each name, how many lines of its body hold each query word. Only files that hold a word are
 /// split into lines, and only lines that hold one are split into words.
-fn body_counts(root_dir: &std::path::Path, rows: &[Row], words: &[String]) -> Vec<Option<Vec<u32>>> {
+fn body_counts(
+    root_dir: &std::path::Path,
+    kept: Option<&KeptTexts>,
+    rows: &[Row],
+    words: &[String],
+) -> Vec<Option<Vec<u32>>> {
+    let in_memory: HashMap<&str, &[u8]> = kept
+        .map(|texts| {
+            texts
+                .iter()
+                .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+                .collect()
+        })
+        .unwrap_or_default();
     let needles: Vec<&str> = words.iter().map(|word| root(word)).collect();
     let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
     for (index, row) in rows.iter().enumerate() {
@@ -188,13 +201,24 @@ fn body_counts(root_dir: &std::path::Path, rows: &[Row], words: &[String]) -> Ve
         .par_iter()
         .flat_map_iter(|(path, indexes)| {
             let mut counts: HashMap<usize, Vec<u32>> = HashMap::new();
-            let Some(bytes) = read_text(root_dir, path) else {
-                return Vec::new();
+            let read;
+            let bytes: &[u8] = match in_memory.get(path) {
+                Some(bytes) => bytes,
+                None => match read_text(root_dir, path) {
+                    Some(bytes) => {
+                        read = bytes;
+                        &read
+                    }
+                    None => return Vec::new(),
+                },
             };
-            let text = String::from_utf8_lossy(&bytes).to_lowercase();
-            if !needles.iter().any(|needle| text.contains(needle)) {
+            if !needles
+                .iter()
+                .any(|needle| holds_ignoring_case(bytes, needle.as_bytes()))
+            {
                 return Vec::new();
             }
+            let text = String::from_utf8_lossy(bytes).to_lowercase();
             for (at, line) in text.lines().enumerate() {
                 if !needles.iter().any(|needle| line.contains(needle)) {
                     continue;
@@ -287,7 +311,8 @@ pub(crate) fn ranked(
     }
 
     let bodies = if topic {
-        body_counts(&repo.store.layout.root, &rows, &words)
+        let kept = kept_texts(repo)?;
+        body_counts(&repo.store.layout.root, kept.as_ref(), &rows, &words)
     } else {
         vec![None; rows.len()]
     };

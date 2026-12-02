@@ -122,6 +122,7 @@ pub(crate) struct SearchParams {
     milestone: Option<String>,
     limit: Option<usize>,
     budget: Option<usize>,
+    snippet: Option<usize>,
 }
 
 pub(crate) async fn search_items(
@@ -137,7 +138,7 @@ pub(crate) async fn search_items(
         milestone: p.milestone,
         limit: p.limit.unwrap_or(SEARCH_LIMIT),
         budget: p.budget,
-        snippet_chars: 0,
+        snippet_chars: p.snippet.unwrap_or(0),
     };
     Ok(Json(run(&state, move |repo| search(&repo, &query)).await?))
 }
