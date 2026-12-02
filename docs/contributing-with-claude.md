@@ -8,7 +8,7 @@ The repo ships its Claude Code setup. Clone it, install the tools below, and Cla
 |---|---|---|
 | Claude Code | current | Runs the crew |
 | Bash | Git Bash on Windows | Runs `scripts/check.sh`, `scripts/build.sh` and every command in the rules |
-| Rust | from `rust-toolchain.toml` (1.89), via rustup | Builds `stone` |
+| Rust | from `rust-toolchain.toml` (1.99), via rustup | Builds `stone` |
 | Node | 24 or newer | Runs the hooks in `.claude/hooks/` and the web UI |
 | pnpm | 11.22.0 (`web/package.json`) | Builds `web/` |
 | rust-analyzer | `rustup component add rust-analyzer` | Rust LSP for quick checks |
@@ -44,7 +44,7 @@ All commands in the rules and skills are Bash, on every OS. PowerShell is option
 
 ⚠ Never edit `stone/` by hand. Change it only through `target/debug/stone` (`new`, `edit`, `task`, ...). The hook and a deny rule block other edits.
 
-⚠ The `commit-msg` hook, when installed, needs a `Refs: CS-n` trailer. Every commit belongs to a stone task.
+⚠ The `commit-msg` hook, when installed, runs `stone commit-msg --check`. Once `.relate/map.json` names a task key prefix, every commit message must name a task key.
 
 ## Optional: docs MCP server
 

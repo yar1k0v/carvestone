@@ -1,244 +1,87 @@
-<div align="center">
-  <img src="assets/stone.svg" alt="Carvestone logo" width="96">
+# Carvestone
 
-  # Carvestone
+Carvestone is the source of `stone`, a coordination layer for a product. It holds no knowledge of its own. It knows where each kind of knowledge lives and keeps the links between them in one graph.
 
-  **Your project's plan, docs, architecture and code graph in one git repo: one binary, plain markdown, no server to run.**
+| Pillar | Lives in | Stone's part |
+| --- | --- | --- |
+| Documentation | Markdown notes with front matter and `[[links]]` | Reads the notes, their sections and their links |
+| Code | Git repositories | Links commits, files and folders to tasks and components. It does not analyse code |
+| Memory | Notes in the vault | Writes a memory as a note and finds it again |
+| Tasks | A tracker, mirrored as notes in the vault | Links task keys to documents and commits |
 
-  [![CI](https://github.com/yar1k0v/carvestone/actions/workflows/ci.yml/badge.svg)](https://github.com/yar1k0v/carvestone/actions/workflows/ci.yml)
-  [![Release](https://img.shields.io/github/v/release/yar1k0v/carvestone)](https://github.com/yar1k0v/carvestone/releases)
-  [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+A document never points at code. The path from an idea to its code is document, task, commit, files; or component, folder.
 
-  [Install](#install) · [First run](#first-run) · [Ask the code](#ask-the-code) · [For agents](#for-agents) · [Languages](#languages)
-</div>
+The reasons and the plan are in [docs/vision.md](docs/vision.md).
 
-![The board: tasks by status, with their milestone and component](assets/screenshot-board.png)
+## What it needs
 
-Carvestone keeps what a project knows next to its code, for people and AI agents. The CLI is `stone`.
+- **git** on `PATH`, to read the history of the repositories.
+- **A vault**: a folder of markdown notes with YAML front matter and `[[wikilinks]]`, the form Obsidian uses.
+- Nothing else. The graph database, [relate](https://relatedb.ai), is built into the binary.
 
-- **Plain files.** Tasks, docs, decisions and architecture are markdown in a `stone/` folder, reviewed and versioned like code.
-- **A derived code graph.** Symbols, calls and dependencies are read from your source into a local SQLite index that stays out of git.
-- **Linked.** A task points at a code symbol, a doc shows the component it describes, and a commit names the task and decision behind it.
-- **Offline.** A single binary with the web UI inside. No account and no service to deploy.
+## Files it reads and writes
 
-## What you get
+All of them are in `.relate/` of the product folder.
 
-| Part | What it holds |
-| --- | --- |
-| Planner | Tasks, a board, milestones, plans and decisions |
-| Docs site | Project docs, served as a site with backlinks and Mermaid |
-| Architecture | Systems, containers and components that own code, drawn as C4 |
-| Code graph | Symbols, dependencies, modules, impact and paths |
+| File | Written by | Holds |
+| --- | --- | --- |
+| `map.json` | `stone init`, then you | Where the vault and the repositories are, the task key prefixes, which vault folder gets which label, which front matter key becomes which relation |
+| `ontology.yaml` | You (optional) | The schema of the graph. `sync` stores it in the graph when the file exists |
+| `graph/` | `stone sync` | The derived graph. It can be deleted at any time; `sync` builds it again |
+| `last-sync.json` | `stone sync` | The report of the last sync: counts, links that point nowhere, task keys in commits that have no task |
 
-![The architecture view: a C4 container diagram drawn from the items in stone/arch](assets/screenshot-architecture.png)
+`stone remember` also writes one note into the memory folder of the vault. Nothing else is written.
 
-## Ask the code
+## Commands
 
-Three commands answer most questions about a codebase. The outputs below are from this repo, shortened.
+Run them in the product folder or below it. `--root <DIR>` names the product folder; `--graph <DIR>` puts the graph somewhere else.
 
-**Where is a name defined, and what uses it?**
+| Command | Does | Example |
+| --- | --- | --- |
+| `init` | Writes `.relate/map.json` from what the folder holds, if it has none | `stone init` |
+| `sync` | Rebuilds the graph from the vault and git, and prints the report | `stone sync` |
+| `context` | Everything one task needs: documents, components, folders, commits, changed files, its text | `stone context AC-110` |
+| `find` | Searches documents by section, tasks, decisions, plans, memories and commit messages | `stone find release gate` |
+| `check` | Counts broken and missing links between tasks, documents and commits | `stone check` |
+| `remember` | Saves a memory note in the vault | `stone remember "Sync skips empty notes" --about delivery/tasks/AC-110` |
+| `commit-msg` | Checks that a commit message names a task key | `stone commit-msg --check .git/COMMIT_EDITMSG` |
 
-```text
-$ stone find resolve_target --limit 3
-resolve_target  · 1 definition · 6 calls · 8 references · 12 docs
+`context`, `find` and `check` rebuild the graph first when the vault or a repository changed since the last sync.
 
-definitions
-  crates/engine/src/code.rs:268-380   function  pub(crate) fn resolve_target(repo: &Repo, conn: &Connection, input: &str) -> Result<Target, EngineError>
+### The commit-message check
 
-calls
-  crates/engine/src/code.rs:500         in code::edge_query
-  crates/engine/src/code.rs:688         in code::outline
-  crates/engine/src/code_graph.rs:363   in code_graph::impact
+`stone commit-msg --check <file>` is made for the git `commit-msg` hook. The message must name at least one task key whose prefix is in `task_key_prefixes` of the map, for example `AC-110`.
 
-+ functions that call these callers: 7 (2 steps), 10 (3 steps)  --callers to list
-```
+- It passes with exit code 0 and prints nothing. It fails with exit code 1 and two lines: what is missing, and an example.
+- Merge commits, reverts, and `fixup!` and `squash!` messages pass without a key. Comment lines are not read.
+- With no `.relate/map.json` at or above the current folder, or no prefix in it, every message passes.
+- A key that has no task note in the vault passes with a warning.
 
-**Not sure of the name?** Describe it, or write it from memory. When no definition matches, `find` lists the closest names.
+stone does not install the hook. A hook that calls it is one line: `exec stone commit-msg --check "$1"`.
 
-```text
-$ stone find resolve target path
-no matches for "resolve target path"
+## Build
 
-closest names
-  crates/engine/src/code.rs:268  function resolve_target
-  crates/graph/src/resolve_python.rs:133  type Target
-  crates/git/src/show.rs:50  method resolve_hooks_path
-```
-
-**What is in a file or a folder?** An outline is a small fraction of the file's size. A path may leave out its start when the rest names one file.
-
-```text
-$ stone code outline crates/git/src
-crates/git/src/
-  file blame.rs  (5 declarations)  L1-77
-  file lib.rs  (28 declarations)  L1-301
-  file log.rs  (18 declarations)  L1-279
-  file show.rs  (6 declarations)  L1-59
-  file work.rs  (8 declarations)  L1-119
-```
-
-**Why is this code the way it is?** `history` joins the commits to the tasks and decisions behind them, and lists the files that change together with this one.
-
-```text
-$ stone history crates/engine/src/why.rs
-crates/engine/src/why.rs  arch/carvestone/stone/engine
-commits:
-  3052bdb  2026-11-12  fix(engine): why on a missing file says the file does not exist
-tasks:
-  CS-258  done  why on a missing file says the file does not exist  via trailer  1 commit
-decisions:
-  ADR-26  accepted  Stone does not use Relate; SQLite stays the only store  via task
-changes with:
-  crates/cli/src/main.rs  3 commits
-  crates/engine/src/tiers.rs  3 commits
-```
-
-| Command | Answers |
-| --- | --- |
-| `stone find <name or words>` | A name: every occurrence, labelled. A topic: the closest code with what implements and uses it. Then the docs, tasks and decisions |
-| `stone find <name> --callers` | What calls the callers, up to 3 steps away |
-| `stone code outline <file, folder or type>` | What it declares, with line ranges |
-| `stone history <path>[:line]` | Which commits, tasks, plans and decisions stand behind this code, and what changes with it |
-| `stone history <id>` | How an item changed, with diffs |
-| `stone history` | What was done, decided and changed, newest first |
-| `stone brief <id>` | The task pack, with the finished tasks that made the same kind of change |
-
-Commit trailers (`Refs: CS-12`, `Plan: plans/x`, `Decision: ADR-7`) tie commits to items. `stone commit-msg` prints them.
-
-⚠ A `call` in `find` is matched by name. `stone code native` adds compiler-exact edges for the built-in languages.
-
-## Install
-
-### Download
-
-The [Releases page](https://github.com/yar1k0v/carvestone/releases) holds `stone-linux`, `stone-macos` and `stone-windows.exe`.
-
-1. Rename the file to `stone` (`stone.exe` on Windows).
-2. Put it on `PATH`.
-3. On Linux and macOS, run `chmod +x stone`.
-
-It is a single binary, works offline and needs no account.
-
-### Build from source
-
-You need Rust 1.89 (`rust-toolchain.toml` pins it), Node 24 or newer, and pnpm 11 (the `packageManager` in `web/package.json`).
+You need Rust 1.99; `rust-toolchain.toml` pins it.
 
 ```bash
-git clone https://github.com/yar1k0v/carvestone
-cd carvestone
-pnpm --dir web install
-pnpm --dir web build
-cargo install --path crates/cli --features ui
+cargo build
+target/debug/stone --help
 ```
 
-⚠ Build `web/` first. The `ui` feature embeds `web/dist` in the binary.
+The checks are `bash scripts/full-check.sh`: format, clippy with warnings as errors, and the build. There are no tests yet.
 
-## First run
+`scripts/build.sh [patch|minor|major]` builds the release binary into `build/`. With an argument it first bumps the version in `Cargo.toml`. It never commits or tags.
 
-Run these in the repo you want to track.
+## What is not there any more
 
-```bash
-stone init --prefix TASK
-stone config add-code-root .
-stone new task --title "Try stone"
-stone serve
-```
+Stone was rebuilt as one small crate (`crates/stone`) on the branch `thin-stone`. These parts of the old stone are gone:
 
-- `stone init` creates the `stone/` folder and `stone/config.yml`.
-- `stone config add-code-root <path>` lists the folders to index. `.` means the whole repo.
-- `stone serve` serves the site at `http://127.0.0.1:4747` and watches files for changes. Add `--open` to open it in a browser.
-- `stone check` validates the store. Run it in CI.
+- the web UI and `stone serve`;
+- the MCP server;
+- the code index and the code commands (`find <name>`, `code outline`, `history`); language servers answer those questions;
+- the `stone/` store format and the commands that wrote it (`new`, `edit`, `task`, `arch`, `brief` and the rest).
 
-### For agents
-
-`stone instructions` prints the workflow guide. `stone instructions --write` adds it to `CLAUDE.md` or `AGENTS.md`.
-
-`stone init` offers a Claude Code SessionStart hook that prints `stone context` at the start of each session; `stone init --session-hook` adds it later.
-
-| Topic | Use |
-| --- | --- |
-| `overview` | Default. What stone is and how to ask it |
-| `plan` | Plan a task |
-| `do` | Do a task |
-| `finish` | Finish a task |
-| `debug` | Find a cause |
-| `design` | Write and check the architecture |
-
-Agents use the CLI. `stone mcp` is an opt-in read-only MCP server for clients that cannot run a shell.
-
-## Languages
-
-C#, Python, TypeScript/JavaScript, Rust and Dart work with no setup.
-
-For any other language with a SCIP indexer, run the indexer yourself, then list its output file:
-
-```bash
-stone config add-scip-index .scip/java.scip --language java --extensions java,kt
-```
-
-For a language with no parser, the SCIP index creates the files and symbols.
-
-⚠ Config holds data only. It never runs a command, so a cloned repo cannot run code on your machine.
-
-⚠ Go is proven on a small module only. Other SCIP languages are untested.
-
-`stone code native` (hidden from help) adds exact edges for the five built-in languages, from their SDK indexers on `PATH`.
-
-## Architecture
-
-Stone draws C4 levels 1 to 3 from the architecture items in `stone/arch/`. Agents write data, never layout.
-
-- `stone arch connect` writes one connection: from, to, what it does, and a protocol.
-- `stone arch gaps` lists what the design lacks, each with the command that fixes it.
-- `stone arch c4` prints a diagram as Mermaid text.
-- `stone arch hld` and `stone arch lld <container>` print the design.
-- `stone arch map` and `stone arch scan` propose code folders and draft components for an empty map.
-
-⚠ A new project starts with an empty map. Stone checks only the links the build proves: imports, shared libraries and project references. It never calls a written run-time connection wrong.
-
-## Example
-
-The `stone` folder in this repo is a live store. It holds the tasks, decisions and design of Carvestone itself.
-
-```bash
-stone list
-stone arch hld
-stone find scip
-```
-
-## Development
-
-Run the full checks with `bash scripts/full-check.sh`. It stops at the first failure and adds the web checks when `web/` changed. The commands it runs:
-
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-target/debug/stone check
-```
-
-When `web/` changed, also run:
-
-```bash
-pnpm --dir web typecheck
-pnpm --dir web lint
-pnpm --dir web test
-pnpm --dir web build
-```
-
-### Claude Code
-
-The repo ships its Claude Code setup in `.claude/` and `CLAUDE.md`. Setup steps: [docs/contributing-with-claude.md](docs/contributing-with-claude.md).
-
-### Releases
-
-`scripts/build.sh [patch|minor|major]` builds the release binary with the UI into `build/`. With an argument it first bumps the version in `Cargo.toml`. It never commits or tags.
-
-`stone --version` names the commit, for example `stone 0.3.0+<commit>`. A `.dirty` suffix means the tree had uncommitted changes.
-
-To release, commit the bump, then push the tag `v<version>`. The release workflow fails when the tag and `Cargo.toml` differ.
-
-The binaries appear on the [Releases page](https://github.com/yar1k0v/carvestone/releases).
+The folders `web/` and `bench/` in this repo belong to the old version and are not built. The `stone/` folder is the old store of this project.
 
 ## License
 
