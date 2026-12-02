@@ -23,4 +23,8 @@ symbol?: string,
 /**
  * The signature of a definition, else the trimmed line.
  */
-text: string, };
+text: string, 
+/**
+ * The source of a short definition, each line led by its number.
+ */
+body?: string, };

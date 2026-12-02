@@ -24,6 +24,12 @@ const RANKED: usize = 18;
 const USES_SHOWN: usize = 8;
 /// A doc comment is cut to this, at a sentence end when one is near.
 const SUMMARY_CHARS: usize = 260;
+/// A name this long or shorter comes with its source.
+const BODY_LINES: u32 = 50;
+/// The source lines one answer carries over all its names.
+const BODY_LINES_TOTAL: u32 = 260;
+/// Members listed for a type too long to show.
+const MEMBERS_SHOWN: usize = 40;
 
 /// Another symbol, by where it is declared.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60,6 +66,14 @@ pub struct TopicGroup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub summary: Option<String>,
+    /// The source of a short function or type, each line led by its number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub body: Option<String>,
+    /// What a longer type declares, in line order: `name  L<first>-<last>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub members: Vec<String>,
     /// Other declarations with the same name and kind, which are not described again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<TopicRef>>", optional))]
@@ -130,6 +144,23 @@ fn members(conn: &Connection, id: i64) -> Result<HashMap<i64, String>, EngineErr
     let mut stmt = conn.prepare("SELECT id, name FROM symbols WHERE parent_id = ?1")?;
     let rows = stmt
         .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+/// What a type declares, in line order.
+fn member_lines(conn: &Connection, id: i64) -> Result<Vec<String>, EngineError> {
+    let mut stmt = conn
+        .prepare("SELECT name, line_start, line_end FROM symbols WHERE parent_id = ?1 ORDER BY line_start LIMIT ?2")?;
+    let rows = stmt
+        .query_map(rusqlite::params![id, MEMBERS_SHOWN as i64], |row| {
+            let (name, first, last): (String, u32, u32) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            Ok(if first == last {
+                format!("{name}  L{first}")
+            } else {
+                format!("{name}  L{first}-{last}")
+            })
+        })?
         .collect::<Result<_, _>>()?;
     Ok(rows)
 }
@@ -297,7 +328,7 @@ fn outgoing(conn: &Connection, id: i64) -> Result<Vec<(i64, TopicRef)>, EngineEr
 
 /// The names closest to `text`, each with the code around it: the closest first, then the ones
 /// that work with those already chosen ahead of names that only sound alike.
-pub(crate) fn picture(repo: &Repo, conn: &Connection, text: &str) -> Result<Vec<TopicGroup>, EngineError> {
+pub(crate) fn picture(repo: &Repo, conn: &Connection, text: &str, body: bool) -> Result<Vec<TopicGroup>, EngineError> {
     let ranked = code_near::ranked(repo, conn, text, None, RANKED)?;
     if ranked.is_empty() {
         return Ok(Vec::new());
@@ -337,6 +368,8 @@ pub(crate) fn picture(repo: &Repo, conn: &Connection, text: &str) -> Result<Vec<
             lines: sym.lines,
             signature: one_line(&sym.signature),
             summary: sym.doc.as_deref().and_then(summary),
+            body: None,
+            members: Vec::new(),
             also: Vec::new(),
             extends: Vec::new(),
             extended_by: Vec::new(),
@@ -368,5 +401,18 @@ pub(crate) fn picture(repo: &Repo, conn: &Connection, text: &str) -> Result<Vec<
             .unwrap_or(0);
         chosen.push(groups.remove(best));
     }
-    Ok(chosen.into_iter().map(|(_, _, group)| group).collect())
+    let root = repo.store.layout.root.clone();
+    let mut spent = 0;
+    let mut out = Vec::new();
+    for (id, _, mut group) in chosen {
+        let span = group.lines[1].saturating_sub(group.lines[0]) + 1;
+        if body && span > 1 && span <= BODY_LINES && spent + span <= BODY_LINES_TOTAL {
+            group.body = crate::code_find::source_lines(&root, &group.path, group.lines[0], group.lines[1]);
+            spent += span;
+        } else if group.kind == "type" {
+            group.members = member_lines(conn, id)?;
+        }
+        out.push(group);
+    }
+    Ok(out)
 }

@@ -256,6 +256,7 @@ pub const CLI_NESTED: &[(&str, &str)] = &[
     ("task", "move"),
     ("task", "next"),
     ("task", "check"),
+    ("task", "count"),
     ("task", "fill-closed"),
     ("task", "remove"),
     ("config", "add-code-root"),

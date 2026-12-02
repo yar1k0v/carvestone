@@ -5,7 +5,7 @@
 
 mod lean;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -509,6 +509,21 @@ enum TaskCommand {
     },
     /// List what a task lacks before a Developer can start it.
     Check { id: String },
+    /// How many tasks each status holds. `--ids` lists the ids under each status; `--details`
+    /// gives each task one line: id, priority, milestone and title.
+    Count {
+        /// List the task ids under each status.
+        #[arg(long)]
+        ids: bool,
+        /// One line per task under each status: id, priority, milestone, title.
+        #[arg(long)]
+        details: bool,
+        /// Only this status; a comma-separated list for several.
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        milestone: Option<String>,
+    },
     /// List the tasks that are ready to start.
     Next {
         #[arg(long, default_value_t = 5)]
@@ -688,6 +703,13 @@ struct FindArgs {
     /// List what calls the callers: the functions 2 and 3 calls away from the definition.
     #[arg(long)]
     callers: bool,
+    /// Add the source of short definitions, each line with its number.
+    #[arg(long)]
+    body: bool,
+    /// Another wording or name to look up in the same call; repeat for more. Each is answered
+    /// in turn, so a reworded question costs no second call.
+    #[arg(long = "or", value_name = "WORDS")]
+    or: Vec<String>,
     #[command(flatten)]
     opts: CodeOpts,
 }
@@ -820,6 +842,9 @@ enum CodeCommand {
         /// definition, not a count of them.
         #[arg(long)]
         callers: bool,
+        /// Add the source of short definitions, each line with its number.
+        #[arg(long)]
+        body: bool,
         #[command(flatten)]
         opts: CodeOpts,
     },
@@ -854,7 +879,7 @@ enum CodeCommand {
     },
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct CodeOpts {
     /// Leave out inferred edges.
     #[arg(long)]
@@ -887,6 +912,7 @@ impl CodeCommand {
             kind,
             docs: matches!(self, CodeCommand::Find { docs: true, .. }),
             callers: matches!(self, CodeCommand::Find { callers: true, .. }),
+            body: matches!(self, CodeCommand::Find { body: true, .. }),
             exact_only: opts.exact,
             limit: opts.limit,
             budget: if json { opts.budget } else { None },
@@ -914,7 +940,12 @@ fn served_find(repo: &Repo, q: &CodeQuery) -> Option<code::FindResult> {
     if let Some(budget) = q.budget {
         params.push(("budget", budget.to_string()));
     }
-    for (key, on) in [("docs", q.docs), ("callers", q.callers), ("exact", q.exact_only)] {
+    for (key, on) in [
+        ("docs", q.docs),
+        ("callers", q.callers),
+        ("body", q.body),
+        ("exact", q.exact_only),
+    ] {
         if on {
             params.push((key, "true".to_string()));
         }
@@ -1507,43 +1538,64 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
         Command::Find(args) => {
-            let text = args.query.join(" ");
-            let command = CodeCommand::Find {
-                name: text.clone(),
-                docs: args.docs,
-                kind: args.kind,
-                callers: args.callers,
-                opts: args.opts,
-            };
-            let code = run_code(&repo, &command, cli.json)?;
-            let query = SearchQuery {
-                text,
-                limit: ITEM_HITS_READ,
-                snippet_chars: ITEM_SNIPPET_CHARS,
-                ..SearchQuery::default()
-            };
-            let mut items = match search(&repo, &query) {
-                Ok(result) => result,
-                // Only words the store search skips: the code answer stands alone.
-                Err(EngineError::EmptyQuery) => SearchResult {
-                    query: query.text.clone(),
-                    hits: Vec::new(),
-                    truncated: false,
-                    omitted: 0,
-                    left_out: None,
-                    uncounted: false,
-                },
-                Err(err) => return Err(err.into()),
-            };
-            items.hits.retain(|hit| hit.kind != "symbol");
-            items.hits.truncate(ITEM_HITS_SHOWN);
+            let mut queries = vec![args.query.join(" ")];
+            queries.extend(args.or.iter().cloned());
+            let many = queries.len() > 1;
+            let mut answers = Vec::new();
+            for text in queries {
+                let command = CodeCommand::Find {
+                    name: text.clone(),
+                    docs: args.docs,
+                    kind: args.kind.clone(),
+                    callers: args.callers,
+                    body: args.body,
+                    opts: args.opts.clone(),
+                };
+                let code = run_code(&repo, &command, cli.json)?;
+                let query = SearchQuery {
+                    text: text.clone(),
+                    limit: ITEM_HITS_READ,
+                    snippet_chars: ITEM_SNIPPET_CHARS,
+                    ..SearchQuery::default()
+                };
+                let mut items = match search(&repo, &query) {
+                    Ok(result) => result,
+                    Err(EngineError::EmptyQuery) => SearchResult {
+                        query: query.text.clone(),
+                        hits: Vec::new(),
+                        truncated: false,
+                        omitted: 0,
+                        left_out: None,
+                        uncounted: false,
+                    },
+                    Err(err) => return Err(err.into()),
+                };
+                items.hits.retain(|hit| hit.kind != "symbol");
+                items.hits.truncate(ITEM_HITS_SHOWN);
+                if cli.json {
+                    let code: serde_json::Value = serde_json::from_str(&code)?;
+                    let ranges = find_ranges(&code);
+                    answers.push(
+                        serde_json::json!({ "query": text, "code": code, "items": items.hits, "ranges": ranges }),
+                    );
+                } else {
+                    if many {
+                        println!("=== {text} ===");
+                    }
+                    let titles = item_titles(&repo, &items)?;
+                    print!("{code}{}", item_block(&items, &titles));
+                    if many {
+                        println!();
+                    }
+                }
+            }
             if cli.json {
-                let code: serde_json::Value = serde_json::from_str(&code)?;
-                let both = serde_json::json!({ "code": code, "items": items.hits });
-                println!("{}", serde_json::to_string_pretty(&both)?);
-            } else {
-                let titles = item_titles(&repo, &items)?;
-                print!("{code}{}", item_block(&items, &titles));
+                let out = if many {
+                    serde_json::Value::Array(answers)
+                } else {
+                    answers.pop().unwrap_or(serde_json::Value::Null)
+                };
+                println!("{}", serde_json::to_string_pretty(&out)?);
             }
         }
         Command::Code { command } => print!("{}", run_code(&repo, &command, cli.json)?),
@@ -1788,6 +1840,23 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 }
             }
             print!("{text}");
+        }
+        Command::Task {
+            command:
+                TaskCommand::Count {
+                    ids,
+                    details,
+                    status,
+                    milestone,
+                },
+        } => {
+            let rows = repo.list(&ListFilter {
+                item_type: Some("task".to_string()),
+                status,
+                milestone,
+                ..ListFilter::default()
+            })?;
+            print!("{}", render_task_count(&rows, ids, details, cli.json)?);
         }
         Command::Task {
             command: TaskCommand::FillClosed { dry_run },
@@ -2912,6 +2981,103 @@ fn item_titles(repo: &Repo, result: &SearchResult) -> anyhow::Result<HashMap<Str
 }
 
 /// Search text: the hits that fit `budget` (everything printed counts), `--json` aside.
+/// The line ranges a `stone find` answer names, for a script that reads them next: every definition,
+/// then the closest code.
+fn find_ranges(code: &serde_json::Value) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for hit in code["hits"].as_array().into_iter().flatten() {
+        if hit["label"] == "definition" {
+            out.push(serde_json::json!({
+                "path": hit["path"], "lines": hit["lines"], "symbol": hit["symbol"], "kind": hit["kind"],
+                "from": "definition"
+            }));
+        }
+    }
+    for group in code["topic"].as_array().into_iter().flatten() {
+        out.push(serde_json::json!({
+            "path": group["path"], "lines": group["lines"], "symbol": group["symbol"], "kind": group["kind"],
+            "from": "closest"
+        }));
+    }
+    out
+}
+
+/// The order statuses are counted in; any other status follows by name.
+const STATUS_ORDER: [&str; 8] = [
+    "draft",
+    "todo",
+    "ready",
+    "in-progress",
+    "review",
+    "blocked",
+    "done",
+    "archived",
+];
+
+/// `stone task count`: a line per status with its count, then the ids or one line per task.
+fn render_task_count(rows: &[ListRow], ids: bool, details: bool, json: bool) -> anyhow::Result<String> {
+    let mut by_status: BTreeMap<(usize, String), Vec<&ListRow>> = BTreeMap::new();
+    for row in rows {
+        let status = row.status.clone().unwrap_or_else(|| "none".to_string());
+        let place = STATUS_ORDER
+            .iter()
+            .position(|known| *known == status)
+            .unwrap_or(STATUS_ORDER.len());
+        by_status.entry((place, status)).or_default().push(row);
+    }
+    if json {
+        let statuses: Vec<serde_json::Value> = by_status
+            .iter()
+            .map(|((_, status), tasks)| {
+                let mut one = serde_json::json!({ "status": status, "count": tasks.len() });
+                if details {
+                    one["tasks"] = serde_json::json!(
+                        tasks
+                            .iter()
+                            .map(|t| serde_json::json!({
+                                "id": t.id, "priority": t.priority, "milestone": t.milestone, "title": t.title
+                            }))
+                            .collect::<Vec<_>>()
+                    );
+                } else if ids {
+                    one["ids"] = serde_json::json!(tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>());
+                }
+                one
+            })
+            .collect();
+        return pretty(&serde_json::json!({ "total": rows.len(), "statuses": statuses }));
+    }
+    let mut out = format!("tasks  {}\n", rows.len());
+    let width = by_status.keys().map(|(_, status)| status.len()).max().unwrap_or(0);
+    for ((_, status), tasks) in &by_status {
+        out.push_str(&format!("{status:width$}  {}\n", tasks.len()));
+        if details {
+            for task in tasks {
+                let extra: Vec<&str> = [task.priority.as_deref(), task.milestone.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                let extra = if extra.is_empty() {
+                    String::new()
+                } else {
+                    format!("  [{}]", extra.join(", "))
+                };
+                out.push_str(&format!(
+                    "  {}{extra}  {}\n",
+                    task.short.as_deref().unwrap_or(&task.id),
+                    task.title.as_deref().unwrap_or("")
+                ));
+            }
+        } else if ids {
+            let names: Vec<&str> = tasks.iter().map(|t| t.short.as_deref().unwrap_or(&t.id)).collect();
+            for chunk in names.chunks(12) {
+                out.push_str(&format!("  {}\n", chunk.join(" ")));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Store hits read for `stone find`, to leave `ITEM_HITS_SHOWN` once the symbols are taken out.
 const ITEM_HITS_READ: usize = 40;
 const ITEM_HITS_SHOWN: usize = 5;
@@ -3326,6 +3492,15 @@ fn closest_block(result: &FindResult, names: &str, code: &str) -> String {
         if let Some(summary) = &group.summary {
             out.push_str(&format!("      {summary}\n"));
         }
+        if let Some(body) = &group.body {
+            for line in body.lines() {
+                out.push_str(&format!("    {line}\n"));
+            }
+        }
+        for (i, four) in group.members.chunks(4).enumerate() {
+            let label = if i == 0 { "declares" } else { "" };
+            out.push_str(&format!("      {label:<15} {}\n", four.join(" \u{b7} ")));
+        }
         let mut rows = |label: &str, lines: Vec<String>| {
             for (i, line) in lines.iter().enumerate() {
                 let label = if i == 0 { label } else { "" };
@@ -3410,6 +3585,11 @@ fn find_section(label: &str, rows: &[&Occurrence]) -> String {
                     hit.kind.as_deref().unwrap_or(""),
                     hit.text
                 ));
+                if let Some(body) = &hit.body {
+                    for line in body.lines() {
+                        out.push_str(&format!("    {line}\n"));
+                    }
+                }
             }
         }
         "test" | "doc" => {

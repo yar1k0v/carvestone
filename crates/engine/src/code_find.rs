@@ -32,6 +32,10 @@ pub(crate) const DOC_LINES_SHOWN: usize = 5;
 /// Call edges read per definition for the call sites the text scan cannot see.
 const GRAPH_CALL_ROWS: i64 = 200;
 /// Characters of a snippet kept.
+/// A definition this long or shorter comes with its source, so the answer needs no read.
+const BODY_LINES: u32 = 120;
+/// How many definitions of one answer come with their source.
+const BODIES: usize = 4;
 const SNIPPET_CHARS: usize = 160;
 
 /// What `call` means, printed with the calls.
@@ -59,6 +63,10 @@ pub struct Occurrence {
     pub symbol: Option<String>,
     /// The signature of a definition, else the trimmed line.
     pub text: String,
+    /// The source of a short definition, each line led by its number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub body: Option<String>,
 }
 
 impl Occurrence {
@@ -259,9 +267,10 @@ impl Words {
             }
             if self.whole {
                 let token = window[0].token;
+                let one = window.iter().all(|part| part.token == token);
                 let first = i == 0 || parts[i - 1].token != token;
                 let last = i + n == parts.len() || parts[i + n].token != token;
-                if !first || !last {
+                if !one || !first || !last {
                     continue;
                 }
             } else if window.windows(2).any(|pair| {
@@ -470,7 +479,7 @@ fn scan_file(root: &Path, path: &str, words: &Words) -> Option<RawFile> {
 }
 
 /// The bytes of a file `find` searches: not in a skipped folder, not too large, not binary.
-fn read_text(root: &Path, path: &str) -> Option<Vec<u8>> {
+pub(crate) fn read_text(root: &Path, path: &str) -> Option<Vec<u8>> {
     if skipped_path(path) {
         return None;
     }
@@ -649,6 +658,7 @@ fn definitions(
                 kind: Some(symbol_kind),
                 symbol: None,
                 text: snippet(signature.lines().next().unwrap_or("")),
+                body: None,
             },
         });
     }
@@ -788,6 +798,7 @@ fn label_file(
             kind: None,
             symbol: (label != "doc").then(|| named.map(|s| short_qname(&s.qname))).flatten(),
             text: m.text.clone(),
+            body: None,
         });
     }
     Ok(out)
@@ -888,6 +899,7 @@ fn graph_calls(
                     kind: None,
                     symbol: Some(short_qname(&qname)),
                     text,
+                    body: None,
                 },
             );
         }
@@ -988,6 +1000,24 @@ fn indirect_callers(conn: &Connection, defs: &[Definition], exact_only: bool) ->
 }
 
 // ---------------------------------------------------------------- the answer
+
+/// Lines `first..=last` of a file, each led by its number; `None` when the file cannot be read.
+pub(crate) fn source_lines(root: &Path, path: &str, first: u32, last: u32) -> Option<String> {
+    let bytes = read_text(root, path)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut out = String::new();
+    for (i, line) in text.lines().enumerate() {
+        let number = i as u32 + 1;
+        if number < first {
+            continue;
+        }
+        if number > last {
+            break;
+        }
+        out.push_str(&format!("{number:>5}  {}\n", line.trim_end()));
+    }
+    (!out.is_empty()).then_some(out)
+}
 
 /// Every occurrence of the name or words in `q.target`, labelled.
 pub(crate) fn find(
@@ -1134,6 +1164,19 @@ pub(crate) fn find(
         }
         hits = kept;
     }
+    let root = repo.store.layout.root.clone();
+    let mut with_body = 0;
+    for hit in hits.iter_mut().filter(|hit| q.body && hit.label == "definition") {
+        if with_body == BODIES {
+            break;
+        }
+        let span = hit.lines[1].saturating_sub(hit.lines[0]);
+        if span == 0 || span >= BODY_LINES {
+            continue;
+        }
+        hit.body = source_lines(&root, &hit.path, hit.lines[0], hit.lines[1]);
+        with_body += usize::from(hit.body.is_some());
+    }
     let caveat = hits.iter().any(|h| h.label == "call").then(|| CALL_CAVEAT.to_string());
     let near = if defs.is_empty() {
         code_near::near(repo, conn, text, kind)?
@@ -1141,7 +1184,7 @@ pub(crate) fn find(
         Vec::new()
     };
     let topic = if defs.is_empty() && kind.is_none() {
-        crate::code_topic::picture(repo, conn, text)?
+        crate::code_topic::picture(repo, conn, text, q.body)?
     } else {
         Vec::new()
     };

@@ -11,6 +11,14 @@ export type TopicGroup = { symbol: string, kind: string, path: string, lines: [n
  */
 summary?: string, 
 /**
+ * The source of a short function or type, each line led by its number.
+ */
+body?: string, 
+/**
+ * What a longer type declares, in line order: `name  L<first>-<last>`.
+ */
+members?: Array<string>, 
+/**
  * Other declarations with the same name and kind, which are not described again.
  */
 also?: Array<TopicRef>, 

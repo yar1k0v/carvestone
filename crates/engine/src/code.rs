@@ -36,6 +36,8 @@ pub struct CodeQuery {
     pub docs: bool,
     /// `find`: list what calls the callers, not a count of them.
     pub callers: bool,
+    /// `find`: add the source of short definitions.
+    pub body: bool,
     /// Drop inferred edges.
     pub exact_only: bool,
     pub limit: usize,

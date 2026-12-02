@@ -8,7 +8,9 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use crate::code_find::{line_parts, short_qname};
+use rayon::prelude::*;
+
+use crate::code_find::{line_parts, read_text, short_qname};
 use crate::code_rank::is_test_path;
 use crate::repo::{EngineError, Repo};
 
@@ -19,6 +21,15 @@ const NAME_WEIGHT: f64 = 10.0;
 const PATH_WEIGHT: f64 = 3.0;
 /// A query word in the doc comment: what the name is about, said in other words than its own.
 const DOC_WEIGHT: f64 = 2.0;
+/// A query word in the lines of the body: what the code does, whatever it is called.
+const BODY_WEIGHT: f64 = 4.0;
+/// Endings a word loses before two forms of it are compared.
+const ENDINGS: &[&str] = &[
+    "ations", "ation", "ions", "ion", "ures", "ure", "ages", "age", "ings", "ing", "ments", "ment", "ers", "er", "ed",
+    "es", "s",
+];
+/// What is left of a word must be this long to stand for it.
+const ROOT_CHARS: usize = 4;
 /// Words of a question that name nothing in code.
 const FILLER: &[&str] = &[
     "a", "an", "and", "are", "as", "at", "be", "by", "do", "does", "each", "for", "from", "how", "in", "into", "is",
@@ -48,6 +59,18 @@ pub struct Near {
 /// name has.
 type Matched = (Vec<f64>, Vec<f64>, Vec<f64>, usize);
 
+/// The word without its ending, when enough of it is left.
+fn root(word: &str) -> &str {
+    for ending in ENDINGS {
+        if let Some(rest) = word.strip_suffix(ending)
+            && rest.chars().count() >= ROOT_CHARS
+        {
+            return rest;
+        }
+    }
+    word
+}
+
 /// A name that can be offered, with its parts and those of its path split once.
 struct Row {
     id: i64,
@@ -56,6 +79,7 @@ struct Row {
     kind: String,
     path: String,
     line: u32,
+    last: u32,
     name_parts: Vec<String>,
     path_parts: Vec<String>,
     /// The distinct words of its doc comment.
@@ -65,7 +89,7 @@ struct Row {
 /// The names of one kind, or the functions, methods and types when `kind` is `None`.
 fn rows(conn: &Connection, kind: Option<&str>) -> Result<Vec<Row>, EngineError> {
     let mut stmt = conn.prepare(
-        "SELECT s.name, s.qname, s.kind, f.path, s.line_start, s.id, s.doc FROM symbols s JOIN files f ON f.id = s.file_id \
+        "SELECT s.name, s.qname, s.kind, f.path, s.line_start, s.id, s.doc, s.line_end FROM symbols s JOIN files f ON f.id = s.file_id \
          WHERE (?1 IS NULL AND s.kind IN ('function', 'method', 'type')) OR s.kind = ?1",
     )?;
     let rows = stmt
@@ -85,6 +109,7 @@ fn rows(conn: &Connection, kind: Option<&str>) -> Result<Vec<Row>, EngineError> 
                 kind: row.get(2)?,
                 path,
                 line: row.get(4)?,
+                last: row.get(7)?,
                 id: row.get(5)?,
             })
         })?
@@ -105,7 +130,8 @@ fn part_match(word: &str, part: &str) -> f64 {
     };
     let stem = common >= 4 && common * 10 >= short * 7;
     let plural = common == short && short >= 3 && long - short <= 2;
-    if stem || plural { STEM_MATCH } else { 0.0 }
+    let same_root = root(word) == root(part) && root(word).chars().count() >= ROOT_CHARS;
+    if stem || plural || same_root { STEM_MATCH } else { 0.0 }
 }
 
 /// Edits (insert, delete, replace, swap of neighbours) between two texts, or `None` above `max`.
@@ -147,6 +173,59 @@ fn word_matches(words: &[String], parts: &[String], cache: &mut HashMap<String, 
         }
     }
     best
+}
+
+/// For each name, how many lines of its body hold each query word. Only files that hold a word are
+/// split into lines, and only lines that hold one are split into words.
+fn body_counts(root_dir: &std::path::Path, rows: &[Row], words: &[String]) -> Vec<Option<Vec<u32>>> {
+    let needles: Vec<&str> = words.iter().map(|word| root(word)).collect();
+    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        by_path.entry(row.path.as_str()).or_default().push(index);
+    }
+    let files: Vec<(&str, Vec<usize>)> = by_path.into_iter().collect();
+    let found: Vec<(usize, Vec<u32>)> = files
+        .par_iter()
+        .flat_map_iter(|(path, indexes)| {
+            let mut counts: HashMap<usize, Vec<u32>> = HashMap::new();
+            let Some(bytes) = read_text(root_dir, path) else {
+                return Vec::new();
+            };
+            let text = String::from_utf8_lossy(&bytes).to_lowercase();
+            if !needles.iter().any(|needle| text.contains(needle)) {
+                return Vec::new();
+            }
+            for (at, line) in text.lines().enumerate() {
+                if !needles.iter().any(|needle| line.contains(needle)) {
+                    continue;
+                }
+                let parts = parts_of(line);
+                let held: Vec<bool> = words
+                    .iter()
+                    .map(|word| parts.iter().any(|part| part_match(word, part) > 0.0))
+                    .collect();
+                if !held.iter().any(|hit| *hit) {
+                    continue;
+                }
+                let number = at as u32 + 1;
+                for index in indexes {
+                    let row = &rows[*index];
+                    if row.line <= number && number <= row.last {
+                        let tally = counts.entry(*index).or_insert_with(|| vec![0; words.len()]);
+                        for (slot, hit) in tally.iter_mut().zip(&held) {
+                            *slot += u32::from(*hit);
+                        }
+                    }
+                }
+            }
+            counts.into_iter().collect::<Vec<_>>()
+        })
+        .collect();
+    let mut out: Vec<Option<Vec<u32>>> = vec![None; rows.len()];
+    for (index, tally) in found {
+        out[index] = Some(tally);
+    }
+    out
 }
 
 /// The name with its type: a module-path qualified name (`src/a/b::load`) loses the path.
@@ -207,11 +286,18 @@ pub(crate) fn ranked(
         return Ok(Vec::new());
     }
 
+    let bodies = if topic {
+        body_counts(&repo.store.layout.root, &rows, &words)
+    } else {
+        vec![None; rows.len()]
+    };
     let mut cache: HashMap<String, Vec<f64>> = HashMap::new();
     let mut matched: Vec<Matched> = Vec::with_capacity(rows.len());
     let mut holding = vec![0usize; words.len()];
     let mut name_parts_total = 0usize;
-    for row in rows.iter() {
+    let mut span_total = 0usize;
+    for (row, body) in rows.iter().zip(&bodies) {
+        span_total += (row.last.saturating_sub(row.line) + 1) as usize;
         let in_name = word_matches(&words, &row.name_parts, &mut cache);
         let in_path = word_matches(&words, &row.path_parts, &mut cache);
         let in_doc = if topic {
@@ -220,7 +306,8 @@ pub(crate) fn ranked(
             vec![0.0; words.len()]
         };
         for (i, count) in holding.iter_mut().enumerate() {
-            if in_name[i] > 0.0 || in_path[i] > 0.0 || in_doc[i] > 0.0 {
+            let in_body = body.as_ref().is_some_and(|tally| tally[i] > 0);
+            if in_name[i] > 0.0 || in_path[i] > 0.0 || in_doc[i] > 0.0 || in_body {
                 *count += 1;
             }
         }
@@ -229,6 +316,7 @@ pub(crate) fn ranked(
     }
     let total = rows.len() as f64;
     let average = (name_parts_total as f64 / total).max(1.0);
+    let average_span = (span_total as f64 / total).max(1.0);
     let rarity: Vec<f64> = holding
         .iter()
         .map(|held| (1.0 + (total - *held as f64 + 0.5) / (*held as f64 + 0.5)).ln())
@@ -240,18 +328,33 @@ pub(crate) fn ranked(
         .filter(|chars| chars.len() >= 4);
 
     let mut scored: Vec<(f64, &Row)> = Vec::new();
-    for (row, (in_name, in_path, in_doc, name_len)) in rows.iter().zip(&matched) {
+    for ((row, (in_name, in_path, in_doc, name_len)), body) in rows.iter().zip(&matched).zip(&bodies) {
+        let span = (row.last.saturating_sub(row.line) + 1) as f64;
         let length = (K1 + 1.0) / (1.0 + K1 * (1.0 - B + B * *name_len as f64 / average));
         let mut score = 0.0;
         let mut words_matched = 0usize;
         let mut named = false;
+        let (mut rarity_matched, mut rarity_known) = (0.0, 0.0);
         for i in 0..words.len() {
-            if in_name[i] > 0.0 || in_path[i] > 0.0 || in_doc[i] > 0.0 {
+            let lines = body.as_ref().map_or(0.0, |tally| f64::from(tally[i]));
+            let in_body = if lines > 0.0 {
+                lines / (lines + K1 * (1.0 - B + B * span / average_span))
+            } else {
+                0.0
+            };
+            if in_name[i] > 0.0 || in_path[i] > 0.0 || in_doc[i] > 0.0 || in_body > 0.0 {
                 words_matched += 1;
+                rarity_matched += rarity[i];
             }
-            named = named || in_name[i] > 0.0 || in_doc[i] > 0.0;
-            score +=
-                rarity[i] * (NAME_WEIGHT * in_name[i] * length + PATH_WEIGHT * in_path[i] + DOC_WEIGHT * in_doc[i]);
+            if holding[i] > 0 {
+                rarity_known += rarity[i];
+            }
+            named = named || in_name[i] > 0.0 || in_doc[i] > 0.0 || in_body > 0.0;
+            score += rarity[i]
+                * (NAME_WEIGHT * in_name[i] * length
+                    + PATH_WEIGHT * in_path[i]
+                    + DOC_WEIGHT * in_doc[i]
+                    + BODY_WEIGHT * in_body);
         }
         // A file's path alone would offer every name in the file.
         if !named {
@@ -260,7 +363,12 @@ pub(crate) fn ranked(
         // A topic is the words together: a name holding one of four says little.
         let share = words_matched as f64 / words.len() as f64;
         score *= if topic {
-            0.2 + 0.8 * share * share
+            let known = if rarity_known > 0.0 {
+                rarity_matched / rarity_known
+            } else {
+                0.0
+            };
+            0.2 + 0.8 * known * known
         } else {
             0.5 + 0.5 * share
         };

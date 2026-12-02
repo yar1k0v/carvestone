@@ -12,7 +12,8 @@ use serde::Serialize;
 use crate::repo::{EngineError, Repo};
 
 /// The skills by folder name, sorted, with their text; `{stone}` stands for the invocation.
-pub const SKILLS: [(&str, &str); 4] = [
+pub const SKILLS: [(&str, &str); 5] = [
+    ("stone-code", include_str!("skills/stone-code.md")),
     ("stone-context", include_str!("skills/stone-context.md")),
     ("stone-architecture", include_str!("skills/stone-architecture.md")),
     ("stone-memory", include_str!("skills/stone-memory.md")),

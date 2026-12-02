@@ -518,7 +518,13 @@ fn skills_install_writes_each_harness_once() {
     let (code, text) = store.run(&["init", "--prefix", "CS"]);
     assert_eq!(code, 0, "{text}");
     let stone = std::path::Path::new(STONE);
-    let names = ["stone-context", "stone-architecture", "stone-memory", "stone-task"];
+    let names = [
+        "stone-code",
+        "stone-context",
+        "stone-architecture",
+        "stone-memory",
+        "stone-task",
+    ];
 
     let (code, text) = isolated(
         &store,
