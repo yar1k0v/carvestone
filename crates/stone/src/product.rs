@@ -100,21 +100,6 @@ impl Product {
         })
     }
 
-    /// The task-key pattern, e.g. \b(?:AC|TMNTRNG)-\d+\b. None when the map names no prefix.
-    pub fn key_pattern(&self) -> Option<Regex> {
-        let prefixes: Vec<String> = self
-            .map
-            .task_key_prefixes
-            .iter()
-            .filter(|p| !p.is_empty())
-            .map(|p| regex::escape(p))
-            .collect();
-        if prefixes.is_empty() {
-            return None;
-        }
-        Regex::new(&format!(r"\b(?:{})-\d+\b", prefixes.join("|"))).ok()
-    }
-
     /// The vault and the document roots, in the order they are read.
     pub fn doc_roots(&self) -> Vec<&str> {
         std::iter::once(self.map.vault.as_str())
@@ -130,6 +115,22 @@ impl Product {
         } else {
             format!("{}/{repo}", self.root)
         }
+    }
+}
+
+impl Map {
+    /// The task-key pattern, e.g. \b(?:AC|TMNTRNG)-\d+\b. None when the map names no prefix.
+    pub fn key_pattern(&self) -> Option<Regex> {
+        let prefixes: Vec<String> = self
+            .task_key_prefixes
+            .iter()
+            .filter(|p| !p.is_empty())
+            .map(|p| regex::escape(p))
+            .collect();
+        if prefixes.is_empty() {
+            return None;
+        }
+        Regex::new(&format!(r"\b(?:{})-\d+\b", prefixes.join("|"))).ok()
     }
 }
 

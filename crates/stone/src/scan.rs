@@ -360,7 +360,7 @@ fn item_links(p: &Product, s: &mut Scan, items: &Items, meta: &Meta, mentions: &
             None => add(&mut s.dangling, target),
         }
     }
-    let Some(keys) = p.key_pattern() else { return };
+    let Some(keys) = p.map.key_pattern() else { return };
     let tasks = task_paths(s, items);
     let mut found = Vec::new();
     for (path, n) in &s.files {
@@ -424,7 +424,7 @@ fn components(s: &mut Scan, items: &Items, meta: &Meta) {
 
 /// Commit to task, by the task key in the commit message.
 fn commit_refs(p: &Product, s: &mut Scan, items: &Items) {
-    let Some(keys) = p.key_pattern() else { return };
+    let Some(keys) = p.map.key_pattern() else { return };
     let tasks = task_paths(s, items);
     let (mut refs, mut unknown, mut named) = (Vec::new(), Counter::new(), 0);
     for c in &s.commits {

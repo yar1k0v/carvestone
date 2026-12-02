@@ -5,6 +5,7 @@
 //! links in .relate/graph. The graph can be deleted at any time; sync builds it again.
 //! A document never points at code: document, task, commit, files; or component, folder.
 
+mod commit_msg;
 mod graph;
 mod init;
 mod product;
@@ -70,6 +71,12 @@ enum Cmd {
         #[arg(long, value_name = "NOTE")]
         about: Vec<String>,
     },
+    /// Check that a commit message names a task key; for the git commit-msg hook
+    CommitMsg {
+        /// The file that holds the message. Exit 0: it passes, or the map names no key prefix. Exit 1: no key
+        #[arg(long, value_name = "FILE", required = true)]
+        check: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -86,9 +93,12 @@ fn run(cli: Cli) -> Result<u8> {
     if let Cmd::Init = cli.command {
         return init::init(&cli.root.unwrap_or(std::env::current_dir()?));
     }
+    if let Cmd::CommitMsg { check } = &cli.command {
+        return commit_msg::check(cli.root.as_deref(), check);
+    }
     let p = Product::find(cli.root.as_deref(), cli.graph.as_deref())?;
     match cli.command {
-        Cmd::Init => Ok(0),
+        Cmd::Init | Cmd::CommitMsg { .. } => Ok(0),
         Cmd::Sync => {
             println!("{}", text::json_text(&sync::sync(&p)?)?);
             Ok(0)
