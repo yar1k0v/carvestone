@@ -1,0 +1,28 @@
+[package]
+name = "stone"
+description = "Coordination layer: one graph that links documents, tasks, commits and folders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "stone"
+path = "src/main.rs"
+
+[dependencies]
+# The same release as the relate program on this machine, so both open the same store.
+# No default features: the JSON store codec, without Arrow and Parquet.
+relate = { version = "=1.5.0", default-features = false }
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+indexmap = { workspace = true }
+regex = { workspace = true }
+chrono = { workspace = true }
+sha1 = { workspace = true }
+
+[lints]
+workspace = true
