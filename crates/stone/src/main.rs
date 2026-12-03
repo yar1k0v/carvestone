@@ -21,9 +21,11 @@ mod convert;
 mod graph;
 mod init;
 mod lock;
+mod lsp;
 mod product;
 mod read;
 mod scan;
+mod skills;
 mod sync;
 mod text;
 mod tracker;
@@ -60,7 +62,7 @@ struct Cli {
 enum Cmd {
     /// Set up a product: the map, the schema, the vault. Writes only what is missing; safe to run again
     #[command(
-        long_about = "Sets up a product in the current folder (or --root). Writes only what is missing and never changes an existing file:\n\n  .relate/map.json       where the vault and the repositories are\n  .relate/ontology.yaml  the schema of the graph\n  .relate/.gitignore     keeps the derived graph out of git\n  the vault              an empty skeleton of the standard folders; when the product has an old\n                         stone/ store, its notes are converted into the vault (stone/ is only read)"
+        long_about = "Sets up a product in the current folder (or --root). Writes only what is missing and never changes an existing file, except agent skill files that still carry the marker stone wrote:\n\n  .relate/map.json       where the vault and the repositories are\n  .relate/ontology.yaml  the schema of the graph\n  .relate/.gitignore     keeps the derived graph out of git\n  the vault              an empty skeleton of the standard folders; when the product has an old\n                         stone/ store, its notes are converted into the vault (stone/ is only read)\n  .claude/skills/stone   the agent skill, also in .agents/skills/stone; a file changed by hand is kept"
     )]
     Init {
         /// The product's name, for the map and the titles of the vault. Default: the name in the old store's config, or the folder name
@@ -69,6 +71,9 @@ enum Cmd {
         /// Also write a commit-msg hook into every repository of the map; a repository that has one is left alone
         #[arg(long)]
         hooks: bool,
+        /// Do not write the agent skill into .claude/skills/stone and .agents/skills/stone
+        #[arg(long)]
+        no_skills: bool,
     },
     /// Rebuild the graph from the vault and the git history, and print the report
     #[command(
@@ -77,7 +82,7 @@ enum Cmd {
     Sync,
     /// Everything one task needs: documents, components, folders, commits, its text
     Context {
-        /// The task key, e.g. AC-110
+        /// The task key, e.g. SHOP-110
         key: String,
         /// Without the text of the task
         #[arg(long)]
@@ -99,7 +104,7 @@ enum Cmd {
         /// The title of the note. Default: the first 70 characters of the text
         #[arg(long)]
         title: Option<String>,
-        /// A note this memory is about, e.g. delivery/tasks/AC-110. Repeatable
+        /// A note this memory is about, e.g. delivery/tasks/SHOP-110. Repeatable
         #[arg(long, value_name = "NOTE")]
         about: Vec<String>,
     },
@@ -112,6 +117,14 @@ enum Cmd {
     /// Milestones kept as notes of the vault: list, new
     #[command(subcommand)]
     Milestone(MilestoneCmd),
+    /// Language servers: detect the languages of each repository, suggest a server, install and wire it
+    #[command(
+        long_about = "Finds the languages of each repository of the map (by marker files such as pom.xml or Cargo.toml, and by file extensions), and for each says which language server answers for it, whether it is on PATH, the command that installs it on this system and the Claude Code plugin that wires it.\n\nstone lsp          the list (the same as stone lsp list)\nstone lsp install  installs a missing server only after you say yes, then wires it into Claude Code; other harnesses get the line that starts the server. Without a terminal it needs --yes, and without it runs nothing.\n\nThe servers are ordinary programs and stay usable without stone. Stone itself writes nothing into the home folder (the install commands it runs after a yes may)."
+    )]
+    Lsp {
+        #[command(subcommand)]
+        cmd: Option<LspCmd>,
+    },
     /// Does nothing and ends with 0. Harness settings written for stone 0.6 run "stone hook" before every
     /// tool call; with this they keep working until the line is removed from them.
     #[command(hide = true)]
@@ -164,7 +177,7 @@ enum TaskCmd {
         /// A related note, e.g. functional/orders, or a task key. Repeatable
         #[arg(long, value_name = "NOTE")]
         link: Vec<String>,
-        /// A task that must be done first, e.g. AC-12. Repeatable
+        /// A task that must be done first, e.g. SHOP-12. Repeatable
         #[arg(long, value_name = "KEY")]
         depends_on: Vec<String>,
         /// The description
@@ -173,10 +186,25 @@ enum TaskCmd {
     },
     /// Set the status of a task: todo, in-progress, review, done or archived
     Move {
-        /// The task key, e.g. AC-110
+        /// The task key, e.g. SHOP-110
         key: String,
         #[arg(value_parser = PossibleValuesParser::new(tracker::STATUSES))]
         status: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum LspCmd {
+    /// The languages found, with the server, whether it is installed, the install command and the plugin
+    List,
+    /// Install the missing server of each language, after a yes, and wire it into the harness
+    Install {
+        /// Languages to set up, e.g. python java. Default: every language found in the repositories
+        #[arg(value_name = "LANG")]
+        langs: Vec<String>,
+        /// Do not ask: run the commands. Required when there is no terminal to ask on
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -214,12 +242,12 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<u8> {
     let product = || Product::find(cli.root.as_deref(), cli.graph.as_deref());
     match &cli.command {
-        Cmd::Init { name, hooks } => {
+        Cmd::Init { name, hooks, no_skills } => {
             let dir = match &cli.root {
                 Some(dir) => dir.clone(),
                 None => std::env::current_dir().context("cannot tell the current folder; pass --root")?,
             };
-            init::init(&dir, name.as_deref(), *hooks)
+            init::init(&dir, name.as_deref(), *hooks, !*no_skills)
         }
         Cmd::Hook { .. } => Ok(0),
         Cmd::Task(cmd) => {
@@ -266,6 +294,10 @@ fn run(cli: Cli) -> Result<u8> {
                 }
             }
         }
+        Cmd::Lsp { cmd } => match cmd {
+            None | Some(LspCmd::List) => lsp::list(&product()?),
+            Some(LspCmd::Install { langs, yes }) => lsp::install(&product()?, langs, *yes),
+        },
         Cmd::CommitMsg { check } => commit_msg::check(cli.root.as_deref(), check),
         Cmd::Sync => {
             say!("{}", text::json_text(&sync::sync(&product()?)?)?);

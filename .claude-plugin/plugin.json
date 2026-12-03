@@ -1,0 +1,7 @@
+{
+  "name": "stone",
+  "description": "Agent skill for stone: orient in a product through its tasks, documents, commits and memories, and keep the links between them.",
+  "version": "0.8.0",
+  "repository": "https://github.com/yar1k0v/carvestone",
+  "license": "MIT OR Apache-2.0"
+}

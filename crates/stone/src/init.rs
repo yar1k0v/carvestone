@@ -45,7 +45,7 @@ exec stone commit-msg --check \"$1\"\n";
 /// The one line a commit-msg hook needs to call the check.
 const HOOK_LINE: &str = "exec stone commit-msg --check \"$1\"";
 
-pub fn init(dir: &Path, name: Option<&str>, hooks: bool) -> Result<u8> {
+pub fn init(dir: &Path, name: Option<&str>, hooks: bool, skills: bool) -> Result<u8> {
     let root = slashes(&std::path::absolute(dir).with_context(|| format!("{} is not a path", dir.display()))?);
     if !Path::new(&root).is_dir() {
         bail!("{root} is not a folder; run stone init in the product folder, or pass --root");
@@ -137,6 +137,9 @@ pub fn init(dir: &Path, name: Option<&str>, hooks: bool) -> Result<u8> {
     if hooks {
         done.extend(write_hooks(&root, &map)?);
     }
+    if skills {
+        done.extend(crate::skills::write(&root)?);
+    }
 
     say!("{product}, in {root}");
     for line in &done {
@@ -144,7 +147,7 @@ pub fn init(dir: &Path, name: Option<&str>, hooks: bool) -> Result<u8> {
     }
     if map.task_key_prefixes.iter().all(String::is_empty) {
         say!(
-            "- no task key prefix known: name it under \"task_key_prefixes\" in {map_file} (AC for keys like AC-12); until then commits and documents are not linked to tasks"
+            "- no task key prefix known: name it under \"task_key_prefixes\" in {map_file} (SHOP for keys like SHOP-12); until then commits and documents are not linked to tasks"
         );
     }
     if !hooks {
@@ -268,7 +271,7 @@ fn new_map(root: &str, product: &str, vault: &str, found: Folders, old: Option<&
         folder_of("Memory", "library/memory"),
     );
 
-    // Task key prefixes: the one the old store used, and those in the names of the task notes (AC-110.md gives AC).
+    // Task key prefixes: the one the old store used, and those in the names of the task notes (SHOP-110.md gives AC).
     let key = Regex::new(r"^([A-Z][A-Z0-9]*)-\d+\.md$")?;
     let mut prefixes: Vec<String> = old.and_then(|o| o.task_prefix.clone()).into_iter().collect();
     for (folder, _) in labels.iter().filter(|(_, l)| l.as_str() == "Task") {
@@ -441,7 +444,8 @@ fn agents_block(map: &Map) -> String {
 - `stone remember \"<lesson>\" --about delivery/tasks/{key}`: saves a memory note in the vault.\n\
 - Knowledge is in `{vault}/`: markdown notes with front matter and `[[links]]`. `.relate/map.json` says where everything is.\n\
 - A document never points at code. Reach code through a task and its commits, or through a component and its folders.\n\
-- Every commit message names a task key, for example `fix: sync skips an empty note ({key})`."
+- Every commit message names a task key, for example `fix: sync skips an empty note ({key})`.\n\
+- The agent skill `stone` (`.claude/skills/stone`, `.agents/skills/stone`) says how to work with tasks, the vault, memories and the graph."
     )
 }
 

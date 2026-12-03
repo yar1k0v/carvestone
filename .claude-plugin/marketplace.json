@@ -1,0 +1,13 @@
+{
+  "name": "carvestone",
+  "owner": {
+    "name": "yar1k0v"
+  },
+  "plugins": [
+    {
+      "name": "stone",
+      "source": "./",
+      "description": "Agent skill for stone"
+    }
+  ]
+}
