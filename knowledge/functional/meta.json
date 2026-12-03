@@ -11,6 +11,7 @@
   "find",
   "link-health-check",
   "memory",
+  "built-in-tracker",
   "commit-message-rule",
   "---Retired 2026-12-02---",
   "feature-agent-surface",

@@ -32,12 +32,12 @@ Rules for work on stone:
 - Before adding a feature, ask whether one of the tools above already does it. If yes, stone connects to it and does not rebuild it.
 - Whether a change helps agents is measured, not argued: `bench/orient/` (README there) runs plain tools, stone and bare relate on the same finished tasks and reports turns, tokens and recall. Results are in `~/.stone-bench`; the snapshots were removed on 2026-12-03 and `bench.mjs snapshot` builds them again. A full run starts about 180 agent sessions: agree it with the owner first.
 - The graph holds no code symbols: only the files and folders that commits touched and components cover.
-- 0.6 (own store, code index, brief, recall, MCP and web server) is removed. Do not bring its parts back. The last 0.6 binary is kept at `C:/Projects/agent-review/retired/2026-12-03/stone-0.6.0.exe`.
+- 0.6 (own store, code index, brief, recall, MCP and web server) is removed. Do not bring its parts back without the owner's word. One came back on the owner's order of 2026-12-03: the task and milestone commands, as the built-in tracker adapter over vault notes (`crates/stone/src/tracker.rs`, CS-359), used when `tracker.kind` in the map is empty. The last 0.6 binary is kept at `C:/Projects/agent-review/retired/2026-12-03/stone-0.6.0.exe`.
 
 ## Knowledge graph of this repo
 
 - Graph: `.relate/graph` (not in git), built by stone from `knowledge/`, `docs/` and the git history, as described in `.relate/map.json`.
-- The `stone` on PATH is 0.7 since 2026-12-03, installed from this repo with `scripts/install.ps1`; `target/debug/stone.exe` is the build under work. Commands: `init`, `sync`, `context <KEY>`, `find <words>`, `check`, `remember`, `commit-msg`. The graph rebuilds itself when notes or commits change.
+- The `stone` on PATH is 0.7 since 2026-12-03, installed from this repo with `scripts/install.ps1`; `target/debug/stone.exe` is the build under work. Commands: `init`, `sync`, `context <KEY>`, `find <words>`, `check`, `remember`, `task` (list, next, new, move), `milestone` (list, new), `commit-msg`. The graph rebuilds itself when notes or commits change.
 - `stone hook` does nothing and ends with 0: Claude Code settings from 0.6 ran it before every tool call, and sessions opened before 2026-12-03 still do. Keep it until no such session is left.
 - A commit message must name a task key (`CS-n`); the commit hook checks it.
 - Read the schema before writing a query: `RELATE_PREVIEW=ontology relate --database .relate/graph --read-only "CALL db.ontology.get()"`

@@ -24,5 +24,6 @@ One functional document per capability. Why the product exists is in [[business/
 | Link health check | check | Counts broken and missing links | [[functional/link-health-check]] |
 | Memory | remember | Saves a lesson as a note | [[functional/memory]] |
 | Commit message rule | commit-msg | Checks that a change names its task | [[functional/commit-message-rule]] |
+| Built-in tracker | task, milestone | Keeps tasks and milestones as notes when the product has no outside tracker | [[functional/built-in-tracker]] |
 
 The functional pages of the earlier product (planner, docs, architecture, code graph, agent surface, memory) are retired and kept for reference.

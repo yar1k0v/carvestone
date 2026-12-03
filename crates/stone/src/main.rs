@@ -26,12 +26,14 @@ mod read;
 mod scan;
 mod sync;
 mod text;
+mod tracker;
 mod vault;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
+use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};
 
 use crate::product::Product;
@@ -101,6 +103,15 @@ enum Cmd {
         #[arg(long, value_name = "NOTE")]
         about: Vec<String>,
     },
+    /// Tasks kept as notes of the vault: list, next, new, move
+    #[command(
+        subcommand,
+        long_about = "The built-in tracker: tasks are notes of the vault. It is used when \"tracker.kind\" in .relate/map.json is empty or \"notes\". With an outside tracker (jira, clickup) its issues are listed from their copies in the vault and are changed in the tracker itself; tasks of the other prefixes stay notes."
+    )]
+    Task(TaskCmd),
+    /// Milestones kept as notes of the vault: list, new
+    #[command(subcommand)]
+    Milestone(MilestoneCmd),
     /// Does nothing and ends with 0. Harness settings written for stone 0.6 run "stone hook" before every
     /// tool call; with this they keep working until the line is removed from them.
     #[command(hide = true)]
@@ -113,6 +124,80 @@ enum Cmd {
         /// The file that holds the message. Exit 0: it passes, or the map names no key prefix. Exit 1: no key
         #[arg(long, value_name = "FILE", required = true)]
         check: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum TaskCmd {
+    /// Open tasks, one per line: key, status, priority, title, milestone
+    List {
+        /// Only tasks of this status (todo, in-progress, review, done, archived). Repeatable
+        #[arg(long, value_name = "STATUS", value_parser = PossibleValuesParser::new(tracker::STATUSES))]
+        status: Vec<String>,
+        /// Only tasks of this milestone, e.g. M-3
+        #[arg(long, value_name = "KEY")]
+        milestone: Option<String>,
+        /// Also done and archived tasks
+        #[arg(long)]
+        all: bool,
+        /// Also the copies of issues of an outside tracker
+        #[arg(long)]
+        copies: bool,
+    },
+    /// Tasks ready to start: in todo, with every task they depend on done
+    Next,
+    /// Create a task note under the next free number; prints its key and path
+    New {
+        #[arg(long)]
+        title: String,
+        /// The key prefix. Default: the first prefix of the map that no outside tracker owns
+        #[arg(long)]
+        prefix: Option<String>,
+        #[arg(long)]
+        priority: Option<String>,
+        /// The milestone it belongs to, e.g. M-3
+        #[arg(long, value_name = "KEY")]
+        milestone: Option<String>,
+        /// A component it changes, e.g. architecture/components/web. Repeatable
+        #[arg(long, value_name = "NOTE")]
+        component: Vec<String>,
+        /// A related note, e.g. functional/orders, or a task key. Repeatable
+        #[arg(long, value_name = "NOTE")]
+        link: Vec<String>,
+        /// A task that must be done first, e.g. AC-12. Repeatable
+        #[arg(long, value_name = "KEY")]
+        depends_on: Vec<String>,
+        /// The description
+        #[arg(long)]
+        text: Option<String>,
+    },
+    /// Set the status of a task: todo, in-progress, review, done or archived
+    Move {
+        /// The task key, e.g. AC-110
+        key: String,
+        #[arg(value_parser = PossibleValuesParser::new(tracker::STATUSES))]
+        status: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum MilestoneCmd {
+    /// Open milestones with their status and how many of their tasks are done
+    List {
+        /// Also done milestones
+        #[arg(long)]
+        all: bool,
+    },
+    /// Create a milestone note under the next free number; prints its key and path
+    New {
+        #[arg(long)]
+        title: String,
+        /// The date it is due, e.g. 2026-12-31
+        #[arg(long, value_name = "DATE")]
+        target: Option<String>,
+        /// The description
+        #[arg(long)]
+        text: Option<String>,
     },
 }
 
@@ -137,6 +222,50 @@ fn run(cli: Cli) -> Result<u8> {
             init::init(&dir, name.as_deref(), *hooks)
         }
         Cmd::Hook { .. } => Ok(0),
+        Cmd::Task(cmd) => {
+            let p = product()?;
+            match cmd {
+                TaskCmd::List {
+                    status,
+                    milestone,
+                    all,
+                    copies,
+                } => tracker::list(&p, status, milestone.as_deref(), *all, *copies),
+                TaskCmd::Next => tracker::next(&p),
+                TaskCmd::New {
+                    title,
+                    prefix,
+                    priority,
+                    milestone,
+                    component,
+                    link,
+                    depends_on,
+                    text,
+                } => tracker::new_task(
+                    &p,
+                    &tracker::NewTask {
+                        title,
+                        prefix: prefix.as_deref(),
+                        priority: priority.as_deref(),
+                        milestone: milestone.as_deref(),
+                        components: component,
+                        links: link,
+                        depends_on,
+                        text: text.as_deref(),
+                    },
+                ),
+                TaskCmd::Move { key, status } => tracker::move_task(&p, key, status),
+            }
+        }
+        Cmd::Milestone(cmd) => {
+            let p = product()?;
+            match cmd {
+                MilestoneCmd::List { all } => tracker::milestones(&p, *all),
+                MilestoneCmd::New { title, target, text } => {
+                    tracker::new_milestone(&p, title, target.as_deref(), text.as_deref())
+                }
+            }
+        }
         Cmd::CommitMsg { check } => commit_msg::check(cli.root.as_deref(), check),
         Cmd::Sync => {
             say!("{}", text::json_text(&sync::sync(&product()?)?)?);

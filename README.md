@@ -19,15 +19,15 @@ You need Rust 1.99 (`rust-toolchain.toml` pins it) and git. At run time stone ne
 
 ### Read this first when the machine has stone 0.6 or older
 
-Stone 0.7 is a different program under the same name. It has seven commands: `init`, `sync`, `context`, `find`, `check`, `remember` and `commit-msg`. These commands of the old stone are gone:
+Stone 0.7 is a different program under the same name. It has nine commands: `init`, `sync`, `context`, `find`, `check`, `remember`, `task`, `milestone` and `commit-msg`. These commands of the old stone are gone:
 
 - `recall`, `forget` and `remember --kind`;
 - `brief`, `get`, `list`, `history`, `arch`;
 - `code outline` and the search for code by name in `find`;
-- `new`, `edit`, `link`, `task`, `config`, `delete`;
+- `new`, `edit`, `link`, `config`, `delete`, and the 0.6 `task` workflow (`task new`, `task edit`, `task list` and the rest of it);
 - `hook`, `skills`, `self`, `instructions`, `project`, `mcp`, `serve`.
 
-`context`, `find`, `check`, `init` and `remember` kept their names, but take other arguments and print other output.
+`context`, `find`, `check`, `init` and `remember` kept their names, but take other arguments and print other output. `task` came back in a smaller form: it lists, picks and moves tasks and creates them, over notes of the vault (see Tasks without a tracker). Its old `new`, `edit` and `list` are not the same commands.
 
 Replacing the installed 0.6 breaks every setup that still calls the old commands: agent rules (`AGENTS.md`, skills) that say `stone recall` or `stone brief`, and harness hooks that run `stone hook` or `stone code outline`. Move those first, or keep both versions:
 
@@ -129,7 +129,7 @@ All of them are in `.relate/` of the product folder.
 | `relations` | Front matter key to relationship: `depends_on` to `DEPENDS_ON` |
 | `memory_folder` | Where `remember` writes, inside the vault |
 | `jira_folder` | The vault folder that holds copies of tracker issues; its tasks get `tracker: jira` |
-| `tracker` | A note for people and other tools about the tracker. stone does not read it |
+| `tracker` | The tracker of the product. `kind` selects it: empty or `notes` is the built-in tracker; `jira` or `clickup` names an outside one. `projects` lists the key prefixes that tracker owns. `site` is a note for people. See Tasks without a tracker |
 
 ## Commands
 
@@ -143,6 +143,8 @@ Run them in the product folder or below it. `--root <DIR>` names the product fol
 | `find` | Searches documents by section, tasks, decisions, plans, memories and commit messages | `stone find release gate` |
 | `check` | Counts broken and missing links between tasks, documents and commits | `stone check` |
 | `remember` | Saves a memory note in the vault | `stone remember "Sync skips empty notes" --about delivery/tasks/AC-110` |
+| `task` | Lists, picks, creates and moves tasks that are notes of the vault | `stone task new --title "Fix the sync"` |
+| `milestone` | Lists and creates milestones that are notes of the vault | `stone milestone list` |
 | `commit-msg` | Checks that a commit message names a task key | `stone commit-msg --check .git/COMMIT_EDITMSG` |
 
 `context`, `find` and `check` rebuild the graph first when the map, the schema, the vault or a repository changed since the last sync.
@@ -150,6 +152,23 @@ Run them in the product folder or below it. `--root <DIR>` names the product fol
 Several stone commands can run on one product at the same time, for example from two agents. One sync runs at a time; a command that needs a new graph while another one builds it waits and reads that graph. On Windows a program that keeps the graph open for long, such as a relate server on `.relate/graph`, blocks the swap: `sync` then fails and says so, and `context`, `find` and `check` read the older graph with a warning.
 
 Exit codes: 0 done, 1 failed or not found, 2 wrong usage.
+
+### Tasks without a tracker
+
+When a product has no outside tracker, its tasks and milestones are notes of the vault, and `stone task` and `stone milestone` work on them. This is the built-in tracker. It is used when `tracker.kind` in `.relate/map.json` is empty or `notes`.
+
+| Command | Does |
+| --- | --- |
+| `stone task list` | Open tasks, one per line: key, status, priority, title, milestone. `--status` and `--milestone` narrow it, `--all` adds done and archived tasks |
+| `stone task next` | Tasks ready to start: in `todo`, with every task they depend on done |
+| `stone task new --title <TITLE>` | Creates a task note under the next free number and prints its key and path. Options set the priority, milestone, components, links, dependencies and text |
+| `stone task move <KEY> <STATUS>` | Sets the status of a task |
+| `stone milestone list` | Open milestones, with their status and how many of their tasks are done |
+| `stone milestone new --title <TITLE>` | Creates a milestone note under the next free number. `--target` sets the due date |
+
+The statuses are `todo`, `in-progress`, `review`, `done` and `archived`.
+
+With an outside tracker (`tracker.kind` is `jira` or `clickup`), the tracker owns its tasks. The copies of its issues in the vault are read-only for stone: `task list` leaves them out unless you add `--copies`, and `task new` and `task move` refuse to create or change a task of a prefix the tracker owns. Create and move those tasks in the tracker. Tasks of the other prefixes stay notes and work as above.
 
 ### The commit-message check
 
