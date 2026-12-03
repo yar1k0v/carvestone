@@ -91,7 +91,7 @@ export function ProjectPicker() {
                   autoFocus
                   value={path}
                   onChange={(event) => setPath(event.target.value)}
-                  placeholder="C:/Projects/aconnect"
+                  placeholder="~/projects/shop"
                   className="h-8 rounded-md border bg-background px-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
                 {add.error ? <p className="text-xs text-destructive">{add.error instanceof ApiError ? add.error.error : add.error.message}</p> : null}

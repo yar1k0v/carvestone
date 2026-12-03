@@ -32,7 +32,7 @@ Rules for work on stone:
 - Before adding a feature, ask whether one of the tools above already does it. If yes, stone connects to it and does not rebuild it.
 - Whether a change helps agents is measured, not argued: `bench/orient/` (README there) runs plain tools, stone and bare relate on the same finished tasks and reports turns, tokens and recall. Results are in `~/.stone-bench`; the snapshots were removed on 2026-12-03 and `bench.mjs snapshot` builds them again. A full run starts about 180 agent sessions: agree it with the owner first.
 - The graph holds no code symbols: only the files and folders that commits touched and components cover.
-- 0.6 (own store, code index, brief, recall, MCP and web server) is removed. Do not bring its parts back without the owner's word. One came back on the owner's order of 2026-12-03: the task and milestone commands, as the built-in tracker adapter over vault notes (`crates/stone/src/tracker.rs`, CS-359), used when `tracker.kind` in the map is empty. The last 0.6 binary is kept at `C:/Projects/agent-review/retired/2026-12-03/stone-0.6.0.exe`.
+- 0.6 (own store, code index, brief, recall, MCP and web server) is removed. Do not bring its parts back without the owner's word. One came back on the owner's order of 2026-12-03: the task and milestone commands, as the built-in tracker adapter over vault notes (`crates/stone/src/tracker.rs`, CS-359), used when `tracker.kind` in the map is empty. The last 0.6 binary is kept on the owner's machine, in the workspace folder `agent-review/retired/2026-12-03/stone-0.6.0.exe`.
 
 ## Knowledge graph of this repo
 

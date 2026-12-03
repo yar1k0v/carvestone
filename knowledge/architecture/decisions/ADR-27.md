@@ -37,7 +37,7 @@ Stone had grown into a documentation system, a task tracker, a code analyser, a 
 | Language servers on real usages | Every real usage in the samples for C#, TypeScript, Dart and Rust | docs/vision.md |
 | relate opening the old store of this repository | 447 items, 0 relations, because stone wrote links in its own form | docs/vision.md |
 
-The idea was then tried on a real product, AConnect, with a prototype of about 500 lines of Python (trial report, `C:/Projects/aconnect/.relate/trial-report.md`).
+The idea was then tried on a real product, Shop, with a prototype of about 500 lines of Python (trial report, `~/projects/shop/.relate/trial-report.md`).
 
 | Tried | Result |
 |---|---|
@@ -66,7 +66,7 @@ The idea was then tried on a real product, AConnect, with a prototype of about 5
 - The web interface in `web/` is no longer built or served. Reading moves to a Fumadocs site.
 - The build needs Rust 1.99 instead of 1.89, because relate 1.5.0 needs it (commit 5706255).
 - The graph is derived and can be deleted; a sync rebuilds it.
-- The link from a task to its code now depends on commit messages that name the task. On AConnect 296 of 2,926 commits did (10%), 286 tasks marked done had no commit, and 526 of 885 tasks linked to no document, plan or component (trial report). The commit message check exists for this reason.
+- The link from a task to its code now depends on commit messages that name the task. On Shop 296 of 2,926 commits did (10%), 286 tasks marked done had no commit, and 526 of 885 tasks linked to no document, plan or component (trial report). The commit message check exists for this reason.
 - Commands that agents and rules still use are gone: the code commands, the brief, the recall of memories, the commands that wrote the store.
 - Not shown: that an agent needs fewer turns. No agent has done a real task on this setup (trial report).
 

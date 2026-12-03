@@ -1,5 +1,5 @@
 //! context, find and check: read the graph and print text for an agent.
-//! The statements and the printed lines are the prototype's (aconnect/.relate/kb.py), unchanged.
+//! The statements and the printed lines are the prototype's (shop/.relate/kb.py), unchanged.
 
 use anyhow::{Context, Result};
 

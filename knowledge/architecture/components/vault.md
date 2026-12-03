@@ -71,7 +71,7 @@ Everything written by hand about the product. People and agents write it; stone 
 ## Quality and limits
 
 - The vault of Carvestone was converted from the old `stone/` store on 2026-12-02; the text of the converted notes was not changed.
-- In the trial the same conversion on AConnect copied 739 notes and rewrote 1,479 relations as front matter links, none unresolved (trial report).
+- In the trial the same conversion on Shop copied 739 notes and rewrote 1,479 relations as front matter links, none unresolved (trial report).
 
 ## Gotchas
 

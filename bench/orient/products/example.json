@@ -1,7 +1,7 @@
 {
- "root": "C:/Projects/aconnect",
+ "root": "../example-product",
  "task_note_dirs": [
-  "delivery/jira"
+  "delivery/tasks"
  ],
  "time_filtered_dirs": [
   "delivery",
@@ -12,7 +12,5 @@
   "updated",
   "closed"
  ],
- "scrub_line_patterns": [
-  "^Что сделано"
- ]
+ "scrub_line_patterns": []
 }

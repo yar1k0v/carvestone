@@ -33,7 +33,7 @@ Fumadocs is a documentation framework for React. Its vault content source render
 
 ## Quality and limits
 
-From the trial on AConnect (trial report):
+From the trial on Shop (trial report):
 
 - The site read the vault directly; 11 routes checked returned 200: pages, search, the page list for agents, a page as markdown.
 - On Windows the dev command of Fumadocs could not start Next.js; Next was started through Node instead.

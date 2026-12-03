@@ -115,7 +115,7 @@ pub fn fm_list(d: &Front, key: &str) -> Vec<String> {
     }
 }
 
-/// The note a front matter value links to: "[[delivery/tasks/AC-1|label]]" gives delivery/tasks/AC-1.
+/// The note a front matter value links to: "[[delivery/tasks/SHOP-1|label]]" gives delivery/tasks/SHOP-1.
 pub fn link_target(value: &str) -> Option<String> {
     let m = MENTION
         .captures(value)

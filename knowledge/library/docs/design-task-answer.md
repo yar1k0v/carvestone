@@ -25,7 +25,7 @@ One stone answer that takes a task (its id or its text) and gives the agent what
 
 - Agents with plain tools found 66% of a task's files; stone first, 74%. Both took 6-7 requests per task.
 - Of 13 files both arms missed, 10 had changed together with a found file in 2 or more earlier commits, and 9 had an import or name link to a found file. 11 of 13 had at least one of the two.
-- Today `stone context "<task text>"` for AC-345 returns 7 loosely related specs, the task and 2 test names: no source file and no component.
+- Today `stone context "<task text>"` for SHOP-345 returns 7 loosely related specs, the task and 2 test names: no source file and no component.
 - The index already holds what is needed: commits and their files, task ids on commits, files that change together, imports and call edges.
 
 ## The answer
@@ -53,7 +53,7 @@ No new command: `stone context <task id or text>` gives it. Sections, top first:
 
 - Expanding lowers precision. Not measured yet; the cut-off (2 commits, how many neighbours) is tuned on the 10-task set and checked on 10 fresh tasks.
 - A finished task finds its own commits. In the test, the task's own commits and task item are hidden from the answer.
-- Repos whose commits name no task (vcargo: 1 of 51) get no similar-task reason; co-change and imports still work.
+- Repos whose commits name no task (fleet: 1 of 51) get no similar-task reason; co-change and imports still work.
 
 ## Out of this design
 
@@ -70,5 +70,5 @@ Owner decisions, 2026-12-02:
 
 ## Notes
 
-- 2026-12-02: Prototype 2026-12-02 (offline, on the baseline answers of the 10 tasks): adding the top 3 files that changed together with a named file in 2 or more commits lifts recall from 74% to 87% and drops precision from 84% to 65% (stone arm); plain arm 66% to 82% and 73% to 61%. Requiring a name link or two linked files gives less recall and no better precision. Blind expansion alone does not reach the gate (90% / 85%): the candidates need a judge. Script: C:/Projects/agent-dump/claude/12767e62b7f1467d/eb56b34e-252d-4935-80fb-e68550af151f/scratchpad/proto.py.
+- 2026-12-02: Prototype 2026-12-02 (offline, on the baseline answers of the 10 tasks): adding the top 3 files that changed together with a named file in 2 or more commits lifts recall from 74% to 87% and drops precision from 84% to 65% (stone arm); plain arm 66% to 82% and 73% to 61%. Requiring a name link or two linked files gives less recall and no better precision. Blind expansion alone does not reach the gate (90% / 85%): the candidates need a judge. Script: <scratch>/claude/12767e62b7f1467d/eb56b34e-252d-4935-80fb-e68550af151f/scratchpad/proto.py.
 - 2026-12-02: Candidates test 2026-12-02: stone-first plus a helper listing co-changed files gave recall 74%, precision 81%, 75 requests on the 10 tasks: no gain over stone-first (74% / 84% / 71). Agents rejected 70 of 71 wrong candidates. Offline, the best co-change ranking puts 9 of 16 missing files in the top 8 (ceiling about 89% recall); 5-7 missing files have no history link. One run per cell cannot separate arms closer than about 10 points. The build plan is not written: the mechanism does not reach the gate yet.

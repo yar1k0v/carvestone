@@ -32,7 +32,7 @@ The repositories hold the code pillar. stone does not analyse code. It reads the
 
 - stone only reads. It never commits, tags or changes a repository.
 - A product can have several repositories; the map lists them. Carvestone has one, its own root.
-- The links are only as good as the commit messages. On AConnect 296 of 2,926 commits named a task (10%), and 286 tasks marked done had no commit (trial report).
+- The links are only as good as the commit messages. On Shop 296 of 2,926 commits named a task (10%), and 286 tasks marked done had no commit (trial report).
 
 ## Gotchas
 

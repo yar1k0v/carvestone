@@ -153,7 +153,7 @@ impl Map {
         Ok(map)
     }
 
-    /// The task-key pattern, e.g. \b(?:AC|TMNTRNG)-\d+\b. None when the map names no prefix.
+    /// The task-key pattern, e.g. \b(?:SHOP|XY)-\d+\b. None when the map names no prefix.
     pub fn key_pattern(&self) -> Option<Regex> {
         let prefixes: Vec<String> = self
             .task_key_prefixes

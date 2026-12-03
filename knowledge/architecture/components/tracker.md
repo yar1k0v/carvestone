@@ -18,7 +18,7 @@ Tasks live in the tracker a team already uses. Carvestone does not replace it. T
 ## Responsibilities
 
 - Own the tasks: their text, status, priority and assignee.
-- Give each task a key with the prefix of its project, for example `AC-110`. The key is what commit messages and documents name.
+- Give each task a key with the prefix of its project, for example `SHOP-110`. The key is what commit messages and documents name.
 
 ## Interfaces
 

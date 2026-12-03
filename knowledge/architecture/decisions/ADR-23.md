@@ -12,7 +12,7 @@ origin: stone
 
 ## Context
 
-The web UI has four spaces (Now, Product, System, Library), each with its own sidebar (ADR-14). Decisions and plans sit under Library, every item is a full page change, and there is no place for a project switcher (M-25). The API answers in 2-28 ms, so what feels slow is navigation. The owner reviewed the mockup at agent-dump/stone-ui-mockup/v2.html and v3.html on 2026-11-28 and confirmed each line below.
+The web UI has four spaces (Now, Product, System, Library), each with its own sidebar (ADR-14). Decisions and plans sit under Library, every item is a full page change, and there is no place for a project switcher (M-25). The API answers in 2-28 ms, so what feels slow is navigation. The owner reviewed the mockup at <scratch>/stone-ui-mockup/v2.html and v3.html on 2026-11-28 and confirmed each line below.
 
 ## Decision
 

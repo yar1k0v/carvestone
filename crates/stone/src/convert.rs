@@ -114,7 +114,7 @@ impl Store<'_> {
         }
     }
 
-    /// A note id as the old stone wrote it ("tasks/AC-1", "[[AC-1|label]]", "product:ADR-2",
+    /// A note id as the old stone wrote it ("tasks/SHOP-1", "[[SHOP-1|label]]", "product:ADR-2",
     /// "stone/docs/scope.md") to the note's path in the vault.
     fn resolve(&self, value: &str) -> Option<&str> {
         let v = value.trim().trim_matches(QUOTES).trim();

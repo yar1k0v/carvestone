@@ -90,9 +90,9 @@ What Fumadocs does not do: it does not store relations, history or memories, and
 - Language servers returned every real usage in the samples for C#, TypeScript, Dart and Rust.
 - About 26,000 of stone's 61,000 lines of Rust are its own graph, index and code analysis.
 
-## Tried on a real product (AConnect, 2026-12-02)
+## Tried on a real product (Shop, 2026-12-02)
 
-Full report: `C:/Projects/aconnect/.relate/trial-report.md`.
+Full report: `~/projects/shop/.relate/trial-report.md`.
 
 - One vault satisfies both tools. relate opened it directly in 0.8 s (1,181 notes, 1,818 relations, no note file changed) and Fumadocs rendered it directly, wikilinks included.
 - The stone store converts by script: 739 notes, 1,479 relations rewritten as front matter links, none unresolved.

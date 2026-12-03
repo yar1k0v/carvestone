@@ -40,7 +40,7 @@ The graph folder of each product. It is derived and can be deleted at any time.
 - One writing process per store. The whole graph is held in memory (docs/vision.md).
 - The crate has no bulk import; stone loads the graph in batches of parameterised statements (commit 5706255).
 - It needs Rust 1.99 to build; the toolchain of this repository moved from 1.89 to 1.99 for it (commit 5706255).
-- In the trial on AConnect a graph of 15,863 nodes and about 137,000 relations was rebuilt in 6 to 9 s (trial report). That was the Python prototype calling the relate program; the embedded build was not timed in the sources.
+- In the trial on Shop a graph of 15,863 nodes and about 137,000 relations was rebuilt in 6 to 9 s (trial report). That was the Python prototype calling the relate program; the embedded build was not timed in the sources.
 
 ## Gotchas
 

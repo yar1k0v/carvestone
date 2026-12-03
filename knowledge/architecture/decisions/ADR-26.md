@@ -14,7 +14,7 @@ origin: stone
 
 - Relate 1.5.0 (relatedb.ai, Neo4j) is an embedded Cypher graph database, Apache-2.0, with a Rust crate.
 - The owner rejected SQLite as storage with a Relate copy for queries (two copies of one graph), then asked for a full measurement before choosing an engine.
-- Measured on the aconnect index 2026-12-01, both engines in-process and warm: SQLite was faster on every timed read and on updates.
+- Measured on the shop index 2026-12-01, both engines in-process and warm: SQLite was faster on every timed read and on updates.
 
 | Measure | SQLite | Relate, whole index | Relate, graph only |
 | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ origin: stone
 ## Consequences
 
 - Stone gives up Cypher as a question language and Relate's built-in vector search, hybrid search and agent-memory model.
-- Not measured: vector search, a project with call chains deeper than 5 (aconnect has none deeper).
+- Not measured: vector search, a project with call chains deeper than 5 (shop has none deeper).
 
 Rejected:
 

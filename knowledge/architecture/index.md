@@ -180,7 +180,7 @@ stone is one binary on a machine, used for every product on it. Each product fol
 | Risk | Effect | Response |
 |---|---|---|
 | It is not shown that an agent needs fewer turns | The main goal is unproven | No agent has done a real task on this setup (trial report). The test is to be agreed with the owner |
-| Few commits name a task | A task shows no commits and no files | On AConnect 10% of commits named a task (trial report). The commit message check is the answer |
+| Few commits name a task | A task shows no commits and no files | On Shop 10% of commits named a task (trial report). The commit message check is the answer |
 | No automated tests | A regression in the scan or the answers goes unnoticed | Format, lint and build checks only (README) |
 | relate allows one writer and keeps the graph in memory | Two syncs at once collide; a very large product may not fit | A sync builds aside and swaps; limits not measured (docs/vision.md) |
 | The tracker mirror is made outside stone | Task notes go stale when nobody runs it | Open point below |

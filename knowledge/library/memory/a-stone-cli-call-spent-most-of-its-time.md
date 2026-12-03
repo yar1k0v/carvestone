@@ -10,4 +10,4 @@ checked: 2026-12-01
 origin: stone
 ---
 
-A stone CLI call spent most of its time in git child processes: 7-8 per repo, in sequence (79 in VCargo, about 4 s). GIT_TRACE2_EVENT=<file> shows them; GIT_TRACE on stderr shows nothing because stone captures git stderr.
+A stone CLI call spent most of its time in git child processes: 7-8 per repo, in sequence (79 in Fleet, about 4 s). GIT_TRACE2_EVENT=<file> shows them; GIT_TRACE on stderr shows nothing because stone captures git stderr.

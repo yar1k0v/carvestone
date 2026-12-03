@@ -16,7 +16,7 @@ nodes:
       content: {type: STRING, description: "text of markdown documents, up to 64 KB; code text is not stored"}
   Item:
     label: Item
-    description: A vault note (always also a File). item_id is its path inside the vault without .md, e.g. functional/feature-search, delivery/tasks/AC-110, architecture/components/backend/api, architecture/decisions/ADR-1.
+    description: A vault note (always also a File). item_id is its path inside the vault without .md, e.g. functional/feature-search, delivery/tasks/SHOP-110, architecture/components/backend/api, architecture/decisions/ADR-1.
     properties:
       item_id: {type: STRING}
       title: {type: STRING}
@@ -28,7 +28,7 @@ nodes:
     label: Task
     description: A task (also Item and File). tracker is jira for the copies of tracker issues in the folder the map names as jira_folder, and local for the tasks written in the vault.
     properties:
-      key: {type: STRING, description: "the name of the note, e.g. AC-110"}
+      key: {type: STRING, description: "the name of the note, e.g. SHOP-110"}
       tracker: {type: STRING, description: "jira or local"}
       status: {type: STRING}
       priority: {type: STRING}

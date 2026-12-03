@@ -46,25 +46,25 @@ Source: 1,745 Claude Code sessions since 2026-11-01; Pi sessions not scanned. Ou
 - Shell grep about 22,200 calls and Grep/Glob about 2,200; Stone code queries about 1,300.
 - Most used Stone commands: get 1,645, edit 1,463, code outline 497, remember 494, check 478, brief 428. Agents use Stone as a document and task store.
 - After a Stone code query, a grep follows within three tool calls in 33% of cases.
-- `stone link` 50 calls. No task or document in seven stores links to code; tasks name code files in prose (VCargo 96 of 125).
-- VCargo: 102 of 125 tasks name a component; 52 of 80 architecture items name code; 2 of 27 commits since November name a task.
+- `stone link` 50 calls. No task or document in seven stores links to code; tasks name code files in prose (Fleet 96 of 125).
+- Fleet: 102 of 125 tasks name a component; 52 of 80 architecture items name code; 2 of 27 commits since November name a task.
 - Language servers are wired in Claude Code and Pi for C#, Rust, TypeScript, Python and Dart, yet 69 of 1,668 sessions made any language-server call (findReferences 159 calls).
-- Usages quality test of 2026-12-01 (in [[delivery/tasks/CS-351]]): recall 100% Carvestone, 62% aconnect, 30% VCargo.
+- Usages quality test of 2026-12-01 (in [[delivery/tasks/CS-351]]): recall 100% Carvestone, 62% shop, 30% Fleet.
 - Gate run on 15 unseen lookup questions: Stone 53 turns, grep 65 (18% fewer; the gate is 50%). The gate measured fact lookups, not the chain above.
 
 ## Open
 
-- Do properly set up language servers answer usages on VCargo and aconnect, and do they cut agent turns? To be measured before any design.
+- Do properly set up language servers answer usages on Fleet and shop, and do they cut agent turns? To be measured before any design.
 - Task to commit links are missing; how to make them a by-product is undecided.
 - Whether the release gate should measure task orientation instead of fact lookups is undecided.
 
 ## Notes
 
-- 2026-12-02: Turn breakdown 2026-12-02 (aconnect and VCargo sessions since 2026-11-01, regex classing, heuristic): search is 9-20% of model requests, reading 16-53%; in subagents reading is 32-53%. Read tool: 80% whole-file, 39% re-reads of a file already read in the session, 14% of files read were edited; median whole-file read 88 lines. Details: C:/Projects/agent-dump/lsp-test-2026-12-02.md.
-- 2026-12-02: Step 3, 2026-12-02: 10 find-usages questions on aconnect/backend, headless Sonnet, one run per cell. Model requests: grep 27, Roslyn tools 42, stone 48. Perfect answers: grep 9, stone 9, Roslyn 10 of 10. The server arm lost about 3 calls per question to tool lookup, workspace status and symbol resolving. Usage lookups of a named symbol are not where turns are lost. Details: C:/Projects/agent-dump/lsp-test-2026-12-02.md.
-- 2026-12-02: Why code is read, 2026-12-02 (Read tool only; script reads not seen): 51% of code files read and never edited were read by subagents that edited nothing (explore, review, research). Re-reads of code: 27% paging ranges, 15% after an edit, 15% much later, 4% after compaction, 32% same or next request (cause unknown). Subagents re-read 11% of files the lead had read. Details: C:/Projects/agent-dump/lsp-test-2026-12-02.md.
-- 2026-12-02: Correction 2026-12-02: "2 of 27 commits name a task" covered only vcargo, vcargo-portal-new and vcargo-processing-svc since November. Since 2026-10-01: aconnect/backend 78 of 196, aconnect-web 59 of 172, vcargo-portal 110 of 167, vcargo 1 of 51. Task to commit links exist where the commit hook is used.
-- 2026-12-02: Orientation baseline 2026-12-02: 10 finished aconnect and vcargo-portal tasks, agent names the files to change, truth is the files the commits touched, headless Sonnet, one run per cell. Plain tools: 60 requests, recall 66%, precision 73%, 3 of 10 complete. Stone first: 71 requests, recall 74%, precision 84%, 2 of 10 complete; it ran 61 greps beside 31 stone commands. Details: C:/Projects/agent-dump/lsp-test-2026-12-02.md.
+- 2026-12-02: Turn breakdown 2026-12-02 (shop and Fleet sessions since 2026-11-01, regex classing, heuristic): search is 9-20% of model requests, reading 16-53%; in subagents reading is 32-53%. Read tool: 80% whole-file, 39% re-reads of a file already read in the session, 14% of files read were edited; median whole-file read 88 lines. Details: <scratch>/lsp-test-2026-12-02.md.
+- 2026-12-02: Step 3, 2026-12-02: 10 find-usages questions on shop/backend, headless Sonnet, one run per cell. Model requests: grep 27, Roslyn tools 42, stone 48. Perfect answers: grep 9, stone 9, Roslyn 10 of 10. The server arm lost about 3 calls per question to tool lookup, workspace status and symbol resolving. Usage lookups of a named symbol are not where turns are lost. Details: <scratch>/lsp-test-2026-12-02.md.
+- 2026-12-02: Why code is read, 2026-12-02 (Read tool only; script reads not seen): 51% of code files read and never edited were read by subagents that edited nothing (explore, review, research). Re-reads of code: 27% paging ranges, 15% after an edit, 15% much later, 4% after compaction, 32% same or next request (cause unknown). Subagents re-read 11% of files the lead had read. Details: <scratch>/lsp-test-2026-12-02.md.
+- 2026-12-02: Correction 2026-12-02: "2 of 27 commits name a task" covered only fleet, fleet-portal-new and fleet-processing-svc since November. Since 2026-10-01: shop/backend 78 of 196, shop-web 59 of 172, fleet-portal 110 of 167, fleet 1 of 51. Task to commit links exist where the commit hook is used.
+- 2026-12-02: Orientation baseline 2026-12-02: 10 finished shop and fleet-portal tasks, agent names the files to change, truth is the files the commits touched, headless Sonnet, one run per cell. Plain tools: 60 requests, recall 66%, precision 73%, 3 of 10 complete. Stone first: 71 requests, recall 74%, precision 84%, 2 of 10 complete; it ran 61 greps beside 31 stone commands. Details: <scratch>/lsp-test-2026-12-02.md.
 
 ## Release gate
 

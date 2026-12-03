@@ -7,11 +7,11 @@ Needs Node 24, git, and the agent command lines you want to measure (`claude`, `
 ## Use
 
 ```bash
-node bench/orient/bench.mjs tasks   --product aconnect --n 10       # pick tasks by rule
-node bench/orient/bench.mjs run     --product aconnect --dry-run    # show the plan, the commands and one prompt; starts nothing
-node bench/orient/bench.mjs run     --product aconnect --arms plain,stone,relate --agents claude:sonnet --reps 3
-node bench/orient/bench.mjs report  <run> --product aconnect
-node bench/orient/bench.mjs compare <run A> <run B> --product aconnect
+node bench/orient/bench.mjs tasks   --product example --n 10       # pick tasks by rule
+node bench/orient/bench.mjs run     --product example --dry-run    # show the plan, the commands and one prompt; starts nothing
+node bench/orient/bench.mjs run     --product example --arms plain,stone,relate --agents claude:sonnet --reps 3
+node bench/orient/bench.mjs report  <run> --product example
+node bench/orient/bench.mjs compare <run A> <run B> --product example
 ```
 
 | Option | Default | Meaning |

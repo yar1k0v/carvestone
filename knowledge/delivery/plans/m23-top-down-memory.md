@@ -33,7 +33,7 @@ origin: stone
 
 ## Goal
 
-An agent that starts from a plain question walks business case, feature, spec, architecture, tasks and code in one or two calls. Every harness learns stone from its own skills, with hooks as an extra. Sessions from any harness build one shared memory bank. Research: `C:/Projects/agent-dump/carvestone-research/mem0-vs-stone.md` (outside the repo).
+An agent that starts from a plain question walks business case, feature, spec, architecture, tasks and code in one or two calls. Every harness learns stone from its own skills, with hooks as an extra. Sessions from any harness build one shared memory bank. Research: `<scratch>/carvestone-research/mem0-vs-stone.md` (outside the repo).
 
 ## Users and scenarios
 

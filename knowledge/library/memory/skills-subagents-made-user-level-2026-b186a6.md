@@ -13,4 +13,4 @@ supersedes:
 origin: stone
 ---
 
-Skills/subagents made user-level (2026-12-01): owner starts sessions in the product folder (only that product's MCPs load). sync-stubs.py writes Claude stubs to ~/.claude/skills; Claude subagents moved to ~/.claude/agents; C:/Projects/.claude/skills and C:/Projects/.pi/agents retired (copies in agent-review/retired/2026-12-01); root AGENTS.md got a Setup section. Why: project-level stubs at C:/Projects were invisible to sessions started in a product repo. Verified: claude -p and pi -p in carvestone both loaded brainstorm.
+Skills/subagents made user-level (2026-12-01): owner starts sessions in the product folder (only that product's MCPs load). sync-stubs.py writes Claude stubs to ~/.claude/skills; Claude subagents moved to ~/.claude/agents; ~/projects/.claude/skills and ~/projects/.pi/agents retired (copies in agent-review/retired/2026-12-01); root AGENTS.md got a Setup section. Why: project-level stubs at ~/projects were invisible to sessions started in a product repo. Verified: claude -p and pi -p in carvestone both loaded brainstorm.

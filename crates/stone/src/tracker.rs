@@ -222,7 +222,7 @@ fn in_copies(p: &Product, values: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// A link to a note: a bare key (M-3, AC-12) gets the folder of its kind, a path is taken as written.
+/// A link to a note: a bare key (M-3, SHOP-12) gets the folder of its kind, a path is taken as written.
 fn link(value: &str, folder: &str) -> String {
     let v = bare(value);
     if v.contains('/') {
@@ -335,18 +335,17 @@ pub fn new_task(p: &Product, t: &NewTask) -> Result<u8> {
                     p.map.task_key_prefixes.join(", ")
                 )
             })?,
-        None => {
-            p.map
-                .task_key_prefixes
-                .iter()
-                .find(|x| !x.is_empty() && !owned_outside(p, x))
-                .cloned()
-                .with_context(|| match outside(p) {
-                    Some(kind) => format!("every task key prefix of the map belongs to {kind}: create the task there"),
-                    None => "\"task_key_prefixes\" in .relate/map.json is empty; name a prefix there, e.g. [\"AC\"]"
-                        .to_string(),
-                })?
-        }
+        None => p
+            .map
+            .task_key_prefixes
+            .iter()
+            .find(|x| !x.is_empty() && !owned_outside(p, x))
+            .cloned()
+            .with_context(|| match outside(p) {
+                Some(kind) => format!("every task key prefix of the map belongs to {kind}: create the task there"),
+                None => "\"task_key_prefixes\" in .relate/map.json is empty; name a prefix there, e.g. [\"SHOP\"]"
+                    .to_string(),
+            })?,
     };
     if owned_outside(p, &prefix) {
         bail!(
