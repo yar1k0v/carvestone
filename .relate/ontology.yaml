@@ -1,0 +1,78 @@
+schema: https://neo4j.com/docs/ontology-graph-spec/1.1.0/schema.json
+id: carvestone-knowledge
+version: "1"
+description: Carvestone knowledge graph. Documents, tasks, decisions and architecture from the store; full git history of all repos; files and folders. A document never points at code directly. Reach code from a document through tasks and their commits, or through an architecture component and the folder it covers.
+nodes:
+  File:
+    label: File
+    description: A file ever touched by a commit, or a markdown document on disk. path is repo-rooted, e.g. crates/engine/src/context.rs. Tracked code files also carry the label Code. Store items carry extra labels Item plus one of Doc, Task, Decision, Plan, Arch, Milestone, Memory, Ref.
+    properties:
+      path: {type: STRING, description: "repo-rooted path, the key"}
+      name: {type: STRING}
+      extension: {type: STRING}
+      repo: {type: STRING, description: "the repository name"}
+      exists: {type: BOOLEAN, description: "false when the file was deleted"}
+      title: {type: STRING, description: "document title, markdown only"}
+      content: {type: STRING, description: "text of markdown documents and of code files (label Code) up to 512 KB"}
+      lines: {type: INTEGER, description: "line count, code files with content only"}
+  Item:
+    label: Item
+    description: A store item (always also a File). item_id is the store id, e.g. docs/scope, tasks/CS-351, arch/carvestone/stone/engine, decisions/ADR-1.
+    properties:
+      item_id: {type: STRING}
+      title: {type: STRING}
+      status: {type: STRING, description: "e.g. draft, stable, todo, in-progress, review, done"}
+      created: {type: STRING, description: "date as text"}
+      key: {type: STRING, description: "task key such as CS-351, tasks only"}
+      technology: {type: STRING, description: "architecture items only"}
+      kind: {type: STRING, description: "front matter type: doc, task, system, container, component ..."}
+  Folder:
+    label: Folder
+    description: A directory. depth 1 is a repo.
+    properties:
+      path: {type: STRING}
+      name: {type: STRING}
+      depth: {type: INTEGER}
+  Section:
+    label: Section
+    description: One heading and its text inside a Doc, Arch, Decision or Plan item. Search these to find what the documentation says.
+    properties:
+      id: {type: STRING, description: "file path, #, heading anchor"}
+      heading: {type: STRING}
+      level: {type: INTEGER}
+      text: {type: STRING}
+  Commit:
+    label: Commit
+    description: A non-merge commit on HEAD of one repo.
+    properties:
+      sha: {type: STRING}
+      repo: {type: STRING}
+      subject: {type: STRING}
+      body: {type: STRING}
+      authored_at: {type: ZONED DATETIME}
+      files_changed: {type: INTEGER}
+  Person:
+    label: Person
+    description: A commit author.
+    properties:
+      email: {type: STRING}
+      name: {type: STRING}
+relationships:
+  AUTHORED: {type: AUTHORED, description: "Person wrote the commit.", from: {node: Person}, to: {node: Commit}}
+  TOUCHED: {type: TOUCHED, description: "Commit changed the file. status is A, M or D.", from: {node: Commit}, to: {node: File}, properties: {status: {type: STRING}}}
+  CO_CHANGED: {type: CO_CHANGED, description: "Two files changed in the same commits; count is how many (commits of at most 50 files). Stored once, smaller path first: match it undirected.", from: {node: File}, to: {node: File}, properties: {count: {type: INTEGER}}}
+  CONTAINS: {type: CONTAINS, description: "Folder holds a folder or a file.", from: {node: Folder}, to: {node: File}}
+  HAS_SECTION: {type: HAS_SECTION, description: "Item has this section.", from: {node: Item}, to: {node: Section}}
+  REFS: {type: REFS, description: "Commit message names a task (CS-n). This is the only link from work to code.", from: {node: Commit}, to: {node: Item}}
+  SOURCE: {type: SOURCE, description: "Store document was generated from this repo markdown file; that file carries the document's git history.", from: {node: Item}, to: {node: File}}
+  COVERS: {type: COVERS, description: "Architecture component owns this code folder.", from: {node: Item}, to: {node: Folder}}
+  ENTRY: {type: ENTRY, description: "Architecture component starts at this file.", from: {node: Item}, to: {node: File}}
+  USES: {type: USES, description: "Architecture component depends on another.", from: {node: Item}, to: {node: Item}}
+  PART_OF: {type: PART_OF, description: "Architecture component belongs to a larger one.", from: {node: Item}, to: {node: Item}}
+  ABOUT_COMPONENT: {type: ABOUT_COMPONENT, description: "Task or document concerns an architecture component.", from: {node: Item}, to: {node: Item}}
+  HAS_PLAN: {type: HAS_PLAN, description: "Task follows this plan.", from: {node: Item}, to: {node: Item}}
+  IN_MILESTONE: {type: IN_MILESTONE, description: "Task belongs to a milestone.", from: {node: Item}, to: {node: Item}}
+  DEPENDS_ON: {type: DEPENDS_ON, description: "Task needs another task first.", from: {node: Item}, to: {node: Item}}
+  LINKS_TO: {type: LINKS_TO, description: "Front matter link between items.", from: {node: Item}, to: {node: Item}}
+  MENTIONS: {type: MENTIONS, description: "Item text links to another item.", from: {node: Item}, to: {node: Item}}
+  DIAGRAM: {type: DIAGRAM, description: "Item diagram names another item.", from: {node: Item}, to: {node: Item}}

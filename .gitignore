@@ -1,6 +1,9 @@
 /target
 /build/
 /.stone/
+/.relate/graph/
+/.relate/csv/
+/.relate/last-sync.json
 /.planning/
 /web/node_modules
 /web/dist
