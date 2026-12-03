@@ -165,7 +165,7 @@ impl OldStore {
     fn find(root: &str) -> Option<Self> {
         let dir = format!("{root}/{OLD_STORE}");
         let config = std::fs::read(format!("{dir}/config.yml")).ok()?;
-        let has_notes = ["tasks", "docs", "arch", "decisions"]
+        let has_notes = ["tasks", "docs", "arch", "decisions", "mem"]
             .iter()
             .any(|f| Path::new(&format!("{dir}/{f}")).is_dir());
         if !has_notes {

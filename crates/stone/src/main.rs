@@ -101,6 +101,13 @@ enum Cmd {
         #[arg(long, value_name = "NOTE")]
         about: Vec<String>,
     },
+    /// Does nothing and ends with 0. Harness settings written for stone 0.6 run "stone hook" before every
+    /// tool call; with this they keep working until the line is removed from them.
+    #[command(hide = true)]
+    Hook {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        rest: Vec<String>,
+    },
     /// Check that a commit message names a task key; for the git commit-msg hook
     CommitMsg {
         /// The file that holds the message. Exit 0: it passes, or the map names no key prefix. Exit 1: no key
@@ -129,6 +136,7 @@ fn run(cli: Cli) -> Result<u8> {
             };
             init::init(&dir, name.as_deref(), *hooks)
         }
+        Cmd::Hook { .. } => Ok(0),
         Cmd::CommitMsg { check } => commit_msg::check(cli.root.as_deref(), check),
         Cmd::Sync => {
             say!("{}", text::json_text(&sync::sync(&product()?)?)?);
