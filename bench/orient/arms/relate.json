@@ -1,0 +1,18 @@
+{
+ "name": "relate",
+ "setup": [
+  [
+   "{node}",
+   "{here}/arms/relate-setup.mjs",
+   "{root}",
+   "{state}",
+   "{vault}",
+   "{repos}"
+  ]
+ ],
+ "instructions": "Tools: Read, Grep, Glob, and read-only shell commands (git, ls, find, grep, rg, cat, head, tail, wc). Also the relate command on a graph of this product, read-only:\n\n`relate --database {state}/graph --read-only --mode toon \"<Cypher>\"`   (pass values with `--param name=value`)\n\n- Every vault note is a node. Its label is its top folder in the vault. Properties: `name` (path inside that folder without .md, for example `tasks/AB-12`), `title`, `type`, `body` (the note text) and the note's front matter.\n- A front matter key that holds `[[links]]` is a relationship of that name (links, components, parent, depends_on, plan, ...).\n- Git history: `(:Commit {sha, repo, date, subject})-[:TOUCHED]->(:File {path})`, path like `backend/Some/File.cs`. `(:Commit)-[:REFS]->(task note)` when the commit subject names the task key.\n- Full-text indexes: `ft_<label>` on title and body for each note label, and `ft_commit` on Commit.subject. Example: `MATCH (n:functional) SEARCH n IN (FULLTEXT INDEX ft_functional FOR 'words' LIMIT 5) SCORE AS s RETURN n.name, n.title, s`\n- `SHOW INDEXES` lists the indexes; `relate agent-context` prints the command reference.",
+ "keep": [
+  "relate"
+ ],
+ "tool": "relate"
+}

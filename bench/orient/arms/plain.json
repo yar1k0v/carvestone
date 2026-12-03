@@ -1,0 +1,4 @@
+{
+ "name": "plain",
+ "instructions": "Tools: Read, Grep, Glob, and read-only shell commands (git, ls, find, grep, rg, cat, head, tail, wc). Nothing else is available."
+}

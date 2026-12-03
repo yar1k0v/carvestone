@@ -1,0 +1,24 @@
+{
+ "name": "stone",
+ "path": [
+  "{bin}"
+ ],
+ "setup": [
+  [
+   "{bin}/stone",
+   "--root",
+   "{root}",
+   "init",
+   "--name",
+   "{product}"
+  ],
+  [
+   "{bin}/stone",
+   "--root",
+   "{root}",
+   "sync"
+  ]
+ ],
+ "instructions": "Tools: Read, Grep, Glob, and read-only shell commands (git, ls, find, grep, rg, cat, head, tail, wc). Also the stone command, run from the product folder:\n\n- `stone context <TASK-KEY>`: everything one task needs: its documents, components, folders, commits, changed files and text.\n- `stone find <words>`: searches documents (by section), tasks, decisions, memories and commit messages.\n- Knowledge is in `{vault}/`: markdown notes with front matter and `[[links]]`. A document never points at code; reach code through a task and its commits, or through a component and its folders.\n- Use only `context`, `find` and `--help`.",
+ "tool": "stone"
+}

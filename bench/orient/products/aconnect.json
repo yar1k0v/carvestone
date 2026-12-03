@@ -1,0 +1,18 @@
+{
+ "root": "C:/Projects/aconnect",
+ "task_note_dirs": [
+  "delivery/jira"
+ ],
+ "time_filtered_dirs": [
+  "delivery",
+  "library/memory"
+ ],
+ "date_keys": [
+  "created",
+  "updated",
+  "closed"
+ ],
+ "scrub_line_patterns": [
+  "^Что сделано"
+ ]
+}
