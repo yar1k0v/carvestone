@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.1 - 2026-12-03
+
+Fixes for `stone lsp`, found when it set up a real product.
+
+### Added
+
+- `stone lsp check [LANG...]`: starts each installed language server, sends one `initialize` request over stdio and reports answered or failed per language (20 seconds at most). `stone lsp install` runs it for the servers it has just installed.
+- Windows install commands by package manager: stone uses the first of winget, scoop and choco that is on `PATH` and has a verified package id for the language. Added Swift (the Swift toolchain, winget) and re-checked the others: C/C++ now installs clangd alone (winget `LLVM.clangd`, or choco `llvm`), Dart has winget and choco, Lua has winget (`LuaLS.lua-language-server`) and choco. Java and Kotlin have no verified id on any manager, so they keep the URL message. No scoop id could be verified, because scoop was not available when the table was checked.
+- `stone lsp` shows how many files show each language, and which plugin already serves it.
+
+### Changed
+
+- Detection skips the Flutter platform folders (`android/`, `ios/`, `macos/`, `windows/`, `linux/`, `web/`) below a folder that holds `pubspec.yaml`, so their Kotlin, Swift and C++ files no longer count as languages.
+- A language shown by fewer than 5 files is "minor": listed as such, and left out of a default `stone lsp install` (installed when named). A fixed count was chosen over a share of all files so that a small real language in a large repository is not hidden.
+- Wiring is skipped, with "already served by <plugin>", when a plugin that is enabled for the product (user scope, or project or local scope of this folder) is named like the table's plugin or contains the language's server or language name (for example `roslyn` for C#, `ts-lsp` for TypeScript). It reads `claude plugin list --json`, or the text form when that is missing.
+- When `.claude/settings.json` has uncommitted changes in git, `stone lsp install` warns before wiring and, without `--yes`, asks. Measured with a scratch repository: `claude plugin install --scope project` keeps the other keys (`permissions`, `hooks`, `env`) but rewrites the file with its own key order, so a git diff shows more than the one added line.
+- On Windows a program is looked up by its PATHEXT extensions first, so the extensionless shell shim of an npm tool is no longer taken for the program.
+
 ## 0.8.0 - 2026-12-03
 
 Stone 0.8 replaces 0.6. Version 0.7 was the rewrite; 0.8 is its first public release.

@@ -119,7 +119,7 @@ enum Cmd {
     Milestone(MilestoneCmd),
     /// Language servers: detect the languages of each repository, suggest a server, install and wire it
     #[command(
-        long_about = "Finds the languages of each repository of the map (by marker files such as pom.xml or Cargo.toml, and by file extensions), and for each says which language server answers for it, whether it is on PATH, the command that installs it on this system and the Claude Code plugin that wires it.\n\nstone lsp          the list (the same as stone lsp list)\nstone lsp install  installs a missing server only after you say yes, then wires it into Claude Code; other harnesses get the line that starts the server. Without a terminal it needs --yes, and without it runs nothing.\n\nThe servers are ordinary programs and stay usable without stone. Stone itself writes nothing into the home folder (the install commands it runs after a yes may)."
+        long_about = "Finds the languages of each repository of the map (by marker files such as pom.xml or Cargo.toml, and by file extensions), and for each says which language server answers for it, whether it is on PATH, the command that installs it on this system and the Claude Code plugin that wires it.\n\nstone lsp          the list (the same as stone lsp list)\nstone lsp install  installs a missing server only after you say yes (through winget, scoop or choco on Windows, whichever is on PATH), then wires it into Claude Code unless a plugin already serves the language; other harnesses get the line that starts the server. Without a terminal it needs --yes, and without it runs nothing. Languages shown by fewer than 5 files are minor and left out unless named.\nstone lsp check    starts each installed server, sends one initialize request and reports answered or failed\n\nThe servers are ordinary programs and stay usable without stone. Stone itself writes nothing into the home folder (the install commands it runs after a yes may)."
     )]
     Lsp {
         #[command(subcommand)]
@@ -205,6 +205,12 @@ enum LspCmd {
         /// Do not ask: run the commands. Required when there is no terminal to ask on
         #[arg(long)]
         yes: bool,
+    },
+    /// Start the installed server of each language, send it one initialize request and report whether it answered
+    Check {
+        /// Languages to check, e.g. rust python. Default: every language found whose server is installed
+        #[arg(value_name = "LANG")]
+        langs: Vec<String>,
     },
 }
 
@@ -297,6 +303,7 @@ fn run(cli: Cli) -> Result<u8> {
         Cmd::Lsp { cmd } => match cmd {
             None | Some(LspCmd::List) => lsp::list(&product()?),
             Some(LspCmd::Install { langs, yes }) => lsp::install(&product()?, langs, *yes),
+            Some(LspCmd::Check { langs }) => lsp::check(&product()?, langs),
         },
         Cmd::CommitMsg { check } => commit_msg::check(cli.root.as_deref(), check),
         Cmd::Sync => {

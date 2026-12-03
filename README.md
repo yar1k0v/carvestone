@@ -133,9 +133,13 @@ claude plugin install stone@carvestone
 
 ## Language servers
 
-Stone does not analyse code; language servers do. `stone lsp` finds the languages of each repository of the map, from marker files (`pom.xml`, `composer.json`, `pyproject.toml`, `go.mod`, `Cargo.toml` and others) and file extensions, and lists for each the language server, whether it is on `PATH`, the command that installs it on this system and the Claude Code plugin from the official marketplace. It covers TypeScript/JavaScript, Python, Java, Kotlin, PHP, C#, Go, Rust, Ruby, C/C++, Swift, Dart and Lua.
+Stone does not analyse code; language servers do. `stone lsp` finds the languages of each repository of the map, from marker files (`pom.xml`, `composer.json`, `pyproject.toml`, `go.mod`, `Cargo.toml` and others) and file extensions, and lists for each the number of files, the language server, whether it is on `PATH`, the command that installs it on this system and the Claude Code plugin from the official marketplace. It covers TypeScript/JavaScript, Python, Java, Kotlin, PHP, C#, Go, Rust, Ruby, C/C++, Swift, Dart and Lua.
 
-`stone lsp install [LANG...]` prints the install command of each missing server (default: every language found) and runs it only after you answer y. Without a terminal it runs nothing and exits 2 unless you pass `--yes`. It then wires the server: with `claude` on `PATH` it runs `claude plugin install <plugin>@claude-plugins-official --scope project` (if the marketplace is missing it prints `claude plugin marketplace add anthropics/claude-plugins-official`); for any other harness it prints the command line that starts the server. Stone itself writes nothing into your home folder (the install commands it runs after your yes may). The servers are ordinary programs and work without stone.
+Two rules keep the list honest. Below a folder with `pubspec.yaml` the Flutter platform folders (`android/`, `ios/`, `macos/`, `windows/`, `linux/`, `web/`) are not read, so generated Kotlin, Swift and C++ files do not show up as languages. A language shown by fewer than 5 files is marked "minor": it stays in the list but a default `stone lsp install` leaves it out (name it to install it).
+
+`stone lsp install [LANG...]` prints the install command of each missing server (default: every language found, minor ones excluded) and runs it only after you answer y. Without a terminal it runs nothing and exits 2 unless you pass `--yes`. On Windows the command comes from the first of winget, scoop and choco found on `PATH` that has a package id for the language (ids were checked with each manager's own search; where none was, such as Java and Kotlin, stone prints the project URL). It then wires the server: with `claude` on `PATH` it runs `claude plugin install <plugin>@claude-plugins-official --scope project` (if the marketplace is missing it prints `claude plugin marketplace add anthropics/claude-plugins-official`), unless a plugin that is enabled for the product already serves the language, in which case it prints "already served by <plugin>"; for any other harness it prints the command line that starts the server. If `.claude/settings.json` has uncommitted changes in git, stone warns before wiring and, without `--yes`, asks. Stone itself writes nothing into your home folder (the install commands it runs after your yes may). The servers are ordinary programs and work without stone.
+
+`stone lsp check [LANG...]` starts each installed server (default: every language found), sends it one `initialize` request over stdio, waits up to 20 seconds for an answer that holds `capabilities`, then shuts it down and reports answered or failed per language (exit 1 when one failed). `stone lsp install` runs it for the servers it has just installed; a failed check is reported and changes nothing else.
 
 ## Where documents live
 
@@ -164,7 +168,7 @@ Run them in the product folder or below it. `--root <DIR>` names the product fol
 | `remember` | Saves a memory note in the vault (`--title`, `--about`) | `stone remember "Sync skips empty notes" --about delivery/tasks/SHOP-12` |
 | `task` | Lists, picks, creates and moves tasks that are notes of the vault | `stone task new --title "Fix the sync"` |
 | `milestone` | Lists and creates milestones that are notes of the vault | `stone milestone list` |
-| `lsp` | Finds the languages of the repositories and lists, installs and wires their language servers | `stone lsp install python --yes` |
+| `lsp` | Finds the languages of the repositories and lists, installs, wires and checks their language servers | `stone lsp install python --yes` |
 | `commit-msg` | Checks that a commit message names a task key | `stone commit-msg --check .git/COMMIT_EDITMSG` |
 
 `context`, `find` and `check` rebuild the graph first when the map, the schema, the vault or a repository changed since the last sync.
